@@ -113,6 +113,9 @@ func (s *AgentState) loadPresenceState() {
 	}
 	for _, ev := range p.ClientEvents {
 		if ev.Ts >= cutoff {
+			if s.apCfg.Enabled && s.apCfg.ID != "" && ev.Uplink == "ap-ax86u" {
+				ev.Uplink = s.apCfg.ID
+			}
 			s.clientEvents = append(s.clientEvents, ev)
 		}
 	}
@@ -218,7 +221,10 @@ func (s *AgentState) observeWiFiPresenceLocked(devs []SurgeDevice, arpMap map[st
 
 	uplink := ap.ID
 	if uplink == "" {
-		uplink = "ap-ax86u"
+		uplink = s.apCfg.ID
+	}
+	if uplink == "" {
+		uplink = "ap-main"
 	}
 
 	// 1. Mark every station currently in AX86U assoclist as online

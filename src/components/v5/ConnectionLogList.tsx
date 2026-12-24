@@ -14,7 +14,10 @@ export function formatApLabel(uplink?: string, apNodes?: ApRadioNode[]): string 
   const matched = apNodes?.find((a) => a.id === uplink || a.mac.toLowerCase() === uplink.toLowerCase());
   if (matched?.name) return matched.name;
   if (uplink === "router" || uplink === "br-lan" || uplink.startsWith("gw-")) return tr("主路由");
-  if (/^ap[-_]/i.test(uplink)) return tr("未知 AP");
+  if (/^ap[-_]/i.test(uplink)) {
+    if (apNodes && apNodes.length === 1 && apNodes[0]?.name) return apNodes[0].name;
+    return tr("未知 AP");
+  }
   return uplink;
 }
 
