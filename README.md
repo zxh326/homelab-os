@@ -94,6 +94,14 @@ CGO_ENABLED=1 go build -o ../deploy/bin/homelab-surge-agent .
 | `AP_SSH_USER` | 可选 | `admin` | AP SSH 用户名（需提前配置好本机免密公钥登录） |
 | `AP_NAME` | 可选 | `AP` | 页面显示的 AP 名称（如 `RT-AX86U`） |
 | `AP_DISABLED` | 可选 | `false` | 设为 `1` 或 `true` 强制关闭 AP 采集 |
+| `NAS_SSH_HOST` | 可选 | 空 | Linux / fnOS NAS 内网 IP；**未设置时自动禁用 NAS 监控** |
+| `NAS_SSH_USER` | 可选 | `admin` | NAS SSH 用户名（免密公钥登录） |
+| `NAS_SSH_PORT` | 可选 | `22` | NAS SSH 端口 |
+| `NAS_NAME` | 可选 | `NAS` | 页面显示的 NAS 名称（如 `飞牛 fnOS`） |
+| `PVE_SSH_HOST` | 可选 | 空 | Proxmox VE 宿主机内网 IP；**未设置时自动禁用 PVE 监控** |
+| `PVE_SSH_USER` | 可选 | `root` | PVE SSH 用户名（免密公钥登录） |
+| `PVE_SSH_PORT` | 可选 | `22` | PVE SSH 端口 |
+| `PVE_NAME` | 可选 | `PVE` | 页面显示的 PVE 名称（如 `Proxmox VE`） |
 
 ## 后台常驻部署（macOS `launchd`）
 
@@ -159,7 +167,7 @@ launchctl kickstart -k gui/$(id -u)/com.homelab.surge-agent
 
 ## 数据持久化
 
-所有运行时历史指标、应用流量统计与认证信息均保存在 `~/.local/share/homelab-surge/`（默认体积约数百 KB），每 10 分钟及进程收到 `SIGINT` / `SIGTERM` 优雅退出时自动原子落盘，重启不丢历史曲线。
+所有运行时历史指标、应用流量统计与认证信息均保存在 `~/.local/share/homelab-surge/`（默认体积约数百 KB），每 30 分钟及进程收到 `SIGINT` / `SIGTERM` 优雅退出时自动原子落盘，重启不丢历史曲线；NAS 与 PVE 仅在打开控制台页面时按需轮询，无人查看时自动静默停采，对机械盘休眠零打扰。
 
 ## 开发调试
 

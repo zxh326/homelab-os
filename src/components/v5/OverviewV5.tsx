@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NetworkSnapshot } from "../../types/network";
 import { activeAppsOf, createLiveBaseSnapshot } from "../../engine/liveAdapter";
 import { fetchObservePings, type PingProbeItem } from "../../engine/policy6Api";
+import { fetchInfraOverview, type InfraOverviewResp } from "../../features/hardware/infraApi";
 import { pollVisible } from "../../engine/visiblePolling";
 import { dayBytesOf, useClientDayBytes } from "../clients/ClientUi";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
@@ -21,6 +22,7 @@ interface OverviewV5Props {
   onOpenFloorplan: () => void;
   onOpenHardware: () => void;
   onOpenRadio: () => void;
+  onOpenInfra?: () => void;
   onOpenProxy: () => void;
   onOpenPolicy?: () => void;
   onOpenSpeed: () => void;
@@ -77,6 +79,22 @@ export function OverviewV5(props: OverviewV5Props) {
   const [sidebarTab, setSidebarTab] = useState<"wan1" | "tailscale">("wan1");
   const [wifiBand, setWifiBand] = useState<"2.4G" | "5G">("5G");
   const [pings, setPings] = useState<PingProbeItem[] | null>(null);
+  const [infra, setInfra] = useState<InfraOverviewResp | null>(null);
+
+  useEffect(() => {
+    let ctl: AbortController | undefined;
+    const stop = pollVisible(
+      async () => {
+        ctl = new AbortController();
+        const next = await fetchInfraOverview(ctl.signal);
+        if (next && !ctl.signal.aborted) setInfra(next);
+      },
+      () => ctl?.abort(),
+      20000,
+      true,
+    );
+    return stop;
+  }, []);
 
   useEffect(() => {
     let ctl: AbortController | undefined;
@@ -227,7 +245,7 @@ export function OverviewV5(props: OverviewV5Props) {
   const bandWeakCount = measured.filter((c) => isWeakWifiRssi(c.signalDbm)).length;
 
   const shared = {
-    ...props, snap, pings, activeTiles, upPorts, chartSeries, total24hGb, proxySharePct,
+    ...props, snap, pings, infra, activeTiles, upPorts, chartSeries, total24hGb, proxySharePct,
     signalDots, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
   };
   if (compact) return <OverviewMobile {...shared} onlineCount={onlineClients.length} />;

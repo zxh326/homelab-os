@@ -422,6 +422,14 @@ func handleAPI(s *AgentState, authMgr *PublicAuthManager, path string, w http.Re
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 
+	// --- Infrastructure Nodes (NAS & PVE) ---
+	case path == "infra" && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, s.BuildInfraOverview())
+
+	case path == "infra/refresh" && r.Method == http.MethodPost:
+		s.infra.PollAll(r.Context(), true)
+		writeJSON(w, http.StatusOK, s.BuildInfraOverview())
+
 	case path == "surge/flush-state" && r.Method == http.MethodPost:
 		s.FlushAllPersisted()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "ts": time.Now().Unix()})

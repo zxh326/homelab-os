@@ -501,7 +501,7 @@ func (t *AppTrafficTracker) Observe(active, recent []SurgeRequest, now time.Time
 		}
 	}
 
-	if time.Since(t.lastSaved) >= 3*time.Minute {
+	if time.Since(t.lastSaved) >= 15*time.Minute {
 		t.Save()
 	}
 }

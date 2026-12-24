@@ -381,7 +381,7 @@ func (s *AgentState) observeWiFiPresenceLocked(devs []SurgeDevice, arpMap map[st
 			return s.clientEvents[i].Ts < s.clientEvents[j].Ts
 		})
 		s.savePresenceStateLocked()
-	} else if time.Since(s.lastPresenceSave) >= 5*time.Minute {
+	} else if time.Since(s.lastPresenceSave) >= 15*time.Minute {
 		s.savePresenceStateLocked()
 	}
 }

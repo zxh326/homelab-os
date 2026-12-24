@@ -4,6 +4,7 @@ import {
   IconCpu as Cpu,
   IconRadio as Radio,
   IconSearch as Search,
+  IconServer as Server,
 } from "./KubaiIcons";
 import type { EthernetPort, NetworkSnapshot } from "../../types/network";
 import {
@@ -23,10 +24,11 @@ import {
 import { HardwareThermalSection } from "../../features/hardware/HardwareThermalSection";
 import { HardwareSpecsCard } from "../../features/hardware/HardwareSpecsCard";
 import { HardwareRadioSection } from "../../features/hardware/HardwareRadioSection";
+import { HardwareInfraSection } from "../../features/hardware/HardwareInfraSection";
 
 export { portDirections };
 
-export type HardwareSubTab = "ports" | "radio";
+export type HardwareSubTab = "ports" | "radio" | "infra";
 
 interface HardwareRadioV5Props {
   snap?: NetworkSnapshot;
@@ -122,12 +124,24 @@ export function HardwareRadioV5({
         value={subTab}
         onChange={onSubTabChange}
         options={[
-          { id: "ports", label: tr("网关与网口"), icon: <Cpu size={15} /> },
-          { id: "radio", label: tr("无线与射频"), icon: <Radio size={15} /> },
+          { id: "ports", label: tr("网关"), icon: <Cpu size={15} /> },
+          { id: "radio", label: tr("射频"), icon: <Radio size={15} /> },
+          { id: "infra", label: tr("NAS/PVE"), icon: <Server size={15} /> },
         ]}
       />
     </div>
   );
+
+  if (subTab === "infra") {
+    return (
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 lg:gap-6 lg:px-8 lg:py-6">
+        {mobileHeader}
+        <div role="tabpanel" aria-label={tr("NAS 与 PVE")} className="flex flex-col gap-4 lg:gap-6">
+          <HardwareInfraSection />
+        </div>
+      </div>
+    );
+  }
 
   if (subTab === "radio") {
     return (

@@ -13,6 +13,7 @@ import {
 } from "../../components/v5/KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
+import type { InfraOverviewResp } from "../hardware/infraApi";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
 import {
   DualAreaChart,
@@ -28,6 +29,7 @@ import { MobileActiveClientsSection, type SignalDot } from "./OverviewClientsSec
 export interface OverviewMobileProps {
   snap: NetworkSnapshot;
   pings: PingProbeItem[] | null;
+  infra?: InfraOverviewResp | null;
   onlineCount: number;
   activeTiles: ClientDevice[];
   upPorts: number;
@@ -45,6 +47,7 @@ export interface OverviewMobileProps {
   onOpenFloorplan: () => void;
   onOpenHardware: () => void;
   onOpenRadio: () => void;
+  onOpenInfra?: () => void;
   onOpenProxy: () => void;
   onOpenSpeed: () => void;
   onOpenEvents: () => void;
@@ -53,6 +56,7 @@ export interface OverviewMobileProps {
 export function OverviewMobile({
   snap,
   pings,
+  infra,
   onlineCount,
   activeTiles,
   upPorts,
@@ -70,6 +74,7 @@ export function OverviewMobile({
   onOpenFloorplan,
   onOpenHardware,
   onOpenRadio,
+  onOpenInfra,
   onOpenProxy,
   onOpenSpeed,
   onOpenEvents,
@@ -296,6 +301,42 @@ export function OverviewMobile({
             <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
           </span>
         </button>
+        {infra?.nas?.enabled && (
+          <button
+            type="button"
+            onClick={onOpenInfra ?? onOpenHardware}
+            className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]"
+          >
+            <span className="text-[var(--u5-ink)]">{infra.nas.name || "NAS"}</span>
+            <span className="u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
+              <span>
+                {infra.nas.online
+                  ? `${infra.nas.volumes.find((v) => v.mount.startsWith("/vol"))?.mount || "/"} ${Math.round(
+                      infra.nas.volumes.reduce((m, v) => (v.mount.startsWith("/vol") && v.usePct > m ? v.usePct : m), 0),
+                    )}%  ${infra.nas.cpuPct.toFixed(0)}%`
+                  : tr("离线")}
+              </span>
+              <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
+            </span>
+          </button>
+        )}
+        {infra?.pve?.enabled && (
+          <button
+            type="button"
+            onClick={onOpenInfra ?? onOpenHardware}
+            className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]"
+          >
+            <span className="text-[var(--u5-ink)]">{infra.pve.name || "PVE"}</span>
+            <span className="u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
+              <span>
+                {infra.pve.online
+                  ? `VM ${infra.pve.runningCount}/${infra.pve.totalCount}${infra.pve.pkgPowerW > 0 ? `  ${infra.pve.pkgPowerW.toFixed(0)}W` : ""}${infra.pve.pkgTempC > 0 ? `  ${Math.round(infra.pve.pkgTempC)}°C` : ""}`
+                  : tr("离线")}
+              </span>
+              <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
+            </span>
+          </button>
+        )}
         <div className="flex min-h-[48px] items-center justify-between px-4 py-2.5">
           <span className="text-[var(--u5-ink)]">{tr("运行时间")}</span>
           <span className="u5-mono text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">

@@ -3,6 +3,7 @@ import { tr } from "../../i18n/index.ts";
 import { IconEye as Eye, IconEyeOff as EyeOff } from "../../components/v5/KubaiIcons";
 import type { NetworkSnapshot, SnapshotFreshness } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
+import type { InfraOverviewResp } from "../hardware/infraApi";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
 import { AppBrandIcon } from "../../components/v5/AppBrandIcon";
 import { MacMiniChassis } from "../../components/MacMiniChassis";
@@ -190,6 +191,7 @@ export interface OverviewWanSidebarProps {
   sidebarTab: "wan1" | "tailscale";
   onSidebarTabChange: (tab: "wan1" | "tailscale") => void;
   pings: PingProbeItem[] | null;
+  infra?: InfraOverviewResp | null;
   upPorts: number;
   onlineCount: number;
   total24hGb: number;
@@ -198,6 +200,7 @@ export interface OverviewWanSidebarProps {
   liveApps: LiveAppItem[];
   onOpenHardware: () => void;
   onOpenRadio: () => void;
+  onOpenInfra?: () => void;
   onOpenClients: () => void;
   onOpenProxy: () => void;
   onOpenSpeed: () => void;
@@ -209,6 +212,7 @@ export function OverviewWanSection({
   sidebarTab,
   onSidebarTabChange,
   pings,
+  infra,
   upPorts,
   onlineCount,
   total24hGb,
@@ -217,6 +221,7 @@ export function OverviewWanSection({
   liveApps,
   onOpenHardware,
   onOpenRadio,
+  onOpenInfra,
   onOpenClients,
   onOpenProxy,
   onOpenSpeed,
@@ -447,6 +452,69 @@ export function OverviewWanSection({
           </div>
         </div>
       </section>
+
+      {(infra?.nas?.enabled || infra?.pve?.enabled) && (
+        <section className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("NAS 与宿主机")}</span>
+            <button
+              type="button"
+              onClick={onOpenInfra ?? onOpenHardware}
+              className="text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-blue)] hover:underline"
+            >
+              {tr("详情")}
+            </button>
+          </div>
+          <div className="flex flex-col gap-1 text-[length:var(--u5-fs-sm)]">
+            {infra?.nas?.enabled && (() => {
+              const nas = infra.nas;
+              const dataVols = (nas.volumes ?? []).filter((v) => v.mount.startsWith("/vol"));
+              const maxVol = (dataVols.length > 0 ? dataVols : nas.volumes ?? []).reduce(
+                (a, b) => (b.usePct > a.usePct ? b : a),
+                { mount: "", usePct: 0 } as { mount: string; usePct: number },
+              );
+              const maxTemp = (nas.disks ?? []).reduce((m, d) => (!d.virtual && d.tempC > m ? d.tempC : m), 0);
+              return (
+                <button
+                  type="button"
+                  onClick={onOpenInfra ?? onOpenHardware}
+                  className="-mx-1.5 flex items-center justify-between gap-2 rounded-[var(--u5-r-xs)] px-1.5 py-0.5 text-left transition hover:bg-[var(--u5-hover)]"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-[var(--u5-ink-2)]">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${nas.online ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-bad)]"}`} />
+                    <span className="truncate">{nas.name || "NAS"}</span>
+                  </span>
+                  <span className="u5-mono shrink-0 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink)]">
+                    {nas.online
+                      ? `${maxVol.mount ? `${maxVol.mount} ${Math.round(maxVol.usePct)}%` : `${nas.cpuPct.toFixed(0)}%`}${maxTemp > 0 ? ` · ${Math.round(maxTemp)}°C` : ""}`
+                      : tr("离线")}
+                  </span>
+                </button>
+              );
+            })()}
+            {infra?.pve?.enabled && (() => {
+              const pve = infra.pve;
+              return (
+                <button
+                  type="button"
+                  onClick={onOpenInfra ?? onOpenHardware}
+                  className="-mx-1.5 flex items-center justify-between gap-2 rounded-[var(--u5-r-xs)] px-1.5 py-0.5 text-left transition hover:bg-[var(--u5-hover)]"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-[var(--u5-ink-2)]">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${pve.online ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-bad)]"}`} />
+                    <span className="truncate">{pve.name || "PVE"}</span>
+                  </span>
+                  <span className="u5-mono shrink-0 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink)]">
+                    {pve.online
+                      ? `VM ${pve.runningCount}/${pve.totalCount}${pve.pkgPowerW > 0 ? ` · ${pve.pkgPowerW.toFixed(0)}W` : ""}${pve.pkgTempC > 0 ? ` · ${Math.round(pve.pkgTempC)}°C` : ""}`
+                      : tr("离线")}
+                  </span>
+                </button>
+              );
+            })()}
+          </div>
+        </section>
+      )}
 
       <section className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3.5">
         <div className="flex items-center justify-between">

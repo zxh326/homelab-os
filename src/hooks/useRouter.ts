@@ -50,7 +50,7 @@ const VALID_TABS: Record<V5Module, readonly string[]> = {
   overview: ["dashboard"],
   topology: ["flow", "floorplan"] satisfies readonly TopologySubTab[],
   clients: ["list", "bluetooth"] satisfies readonly ClientsSubTab[],
-  hardware: ["ports", "radio"] satisfies readonly HardwareSubTab[],
+  hardware: ["ports", "radio", "infra"] satisfies readonly HardwareSubTab[],
   timeline: ["main"],
   proxy: ["overview", "policy", "flows"] satisfies readonly ProxySubTab[],
   console: ["main"],

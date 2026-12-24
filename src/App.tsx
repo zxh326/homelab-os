@@ -74,6 +74,7 @@ const MODULE_TABS: Record<V5Module, TopTabItem[]> = {
   hardware: [
     { id: "ports", label: tr("端口与硬件") },
     { id: "radio", label: tr("射频与信道") },
+    { id: "infra", label: tr("NAS 与 PVE") },
   ],
   timeline: [{ id: "main", label: tr("时光机") }],
   proxy: [
@@ -143,6 +144,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
           onOpenFloorplan={() => onSelectModule("hardware", "radio")}
           onOpenHardware={() => onSelectModule("hardware", "ports")}
           onOpenRadio={() => onSelectModule("hardware", "radio")}
+          onOpenInfra={() => onSelectModule("hardware", "infra")}
           onOpenProxy={() => onSelectModule("proxy")}
           onOpenSpeed={() => onSelectModule("speed")}
           onOpenEvents={() => onOpenTimeline()}

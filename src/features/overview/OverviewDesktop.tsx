@@ -1,5 +1,6 @@
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
+import type { InfraOverviewResp } from "../../features/hardware/infraApi";
 import {
   OverviewThroughputPanel,
   OverviewWanSection,
@@ -15,6 +16,7 @@ export interface OverviewDesktopProps {
   wifiBand: "2.4G" | "5G";
   onWifiBandChange: (band: "2.4G" | "5G") => void;
   pings: PingProbeItem[] | null;
+  infra?: InfraOverviewResp | null;
   onlineClients: ClientDevice[];
   wifiClients: ClientDevice[];
   activeTiles: ClientDevice[];
@@ -40,6 +42,7 @@ export interface OverviewDesktopProps {
   onOpenFloorplan: () => void;
   onOpenHardware: () => void;
   onOpenRadio: () => void;
+  onOpenInfra?: () => void;
   onOpenProxy: () => void;
   onOpenPolicy?: () => void;
   onOpenSpeed: () => void;
@@ -53,6 +56,7 @@ export function OverviewDesktop({
   wifiBand,
   onWifiBandChange,
   pings,
+  infra,
   onlineClients,
   wifiClients,
   activeTiles,
@@ -78,6 +82,7 @@ export function OverviewDesktop({
   onOpenFloorplan,
   onOpenHardware,
   onOpenRadio,
+  onOpenInfra,
   onOpenProxy,
   onOpenPolicy,
   onOpenSpeed,
@@ -90,6 +95,7 @@ export function OverviewDesktop({
         sidebarTab={sidebarTab}
         onSidebarTabChange={onSidebarTabChange}
         pings={pings}
+        infra={infra}
         upPorts={upPorts}
         onlineCount={onlineClients.length}
         total24hGb={total24hGb}
@@ -98,6 +104,7 @@ export function OverviewDesktop({
         liveApps={liveApps}
         onOpenHardware={onOpenHardware}
         onOpenRadio={onOpenRadio}
+        onOpenInfra={onOpenInfra}
         onOpenClients={onOpenClients}
         onOpenProxy={onOpenProxy}
         onOpenSpeed={onOpenSpeed}

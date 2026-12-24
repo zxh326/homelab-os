@@ -166,15 +166,17 @@ type AgentState struct {
 	nextAuditSeq     int
 	lastPresenceSave time.Time
 	appTracker       *AppTrafficTracker
+	infra            *InfraManager
 
-	lastViewerUnix atomic.Int64
-	lastIdlePoll     time.Time
-	lastSlowPoll     time.Time
-	lastTSPoll       time.Time
-	lastAPPoll       time.Time
-	lastRadioHist    time.Time
-	lastDelayTestAt  time.Time
-	delayMu          sync.Mutex
+	lastViewerUnix  atomic.Int64
+	lastIdlePoll    time.Time
+	lastSlowPoll    time.Time
+	lastTSPoll      time.Time
+	lastAPPoll      time.Time
+	lastInfraPoll   time.Time
+	lastRadioHist   time.Time
+	lastDelayTestAt time.Time
+	delayMu         sync.Mutex
 }
 
 func NewAgentState(surge *SurgeClient, dataDir string) *AgentState {
@@ -198,6 +200,7 @@ func NewAgentState(surge *SurgeClient, dataDir string) *AgentState {
 		clientHistTx: map[string][]float64{},
 		tracks:       map[string]*DeviceTrack{},
 		appTracker:   NewAppTrafficTracker(dataDir),
+		infra:        NewInfraManager(),
 	}
 	st.lastViewerUnix.Store(time.Now().Unix())
 	st.loadSpeedHistory()
@@ -226,6 +229,9 @@ func (s *AgentState) Start(ctx context.Context) {
 	s.pollSlow(ctx)
 	s.pollTailscaleAndProfile(ctx)
 	s.pollPublicIP(ctx)
+	if s.infra.Enabled() {
+		go s.infra.PollAll(ctx, false)
+	}
 	go func() {
 		_, _, _ = s.RunPolicyDelayTest(ctx, "")
 		s.FlushAllPersisted()
@@ -249,6 +255,10 @@ func (s *AgentState) Start(ctx context.Context) {
 						s.lastAPPoll = now
 						go s.pollAP(ctx)
 					}
+					if s.infra.Enabled() && now.Sub(s.lastInfraPoll) >= 10*time.Second {
+						s.lastInfraPoll = now
+						go s.infra.PollAll(ctx, false)
+					}
 					if now.Sub(s.lastSlowPoll) >= 15*time.Second {
 						s.lastSlowPoll = now
 						go s.pollSlow(ctx)
@@ -268,13 +278,14 @@ func (s *AgentState) Start(ctx context.Context) {
 						s.lastSlowPoll = now
 						go s.pollLightLatency(ctx)
 					}
+					// Intentionally pause NAS & PVE polling while idle so sleeping HDDs & PVE stay completely untouched.
 				}
 			}
 		}
 	}()
 
 	go func() {
-		tk := time.NewTicker(10 * time.Minute)
+		tk := time.NewTicker(30 * time.Minute)
 		defer tk.Stop()
 		for {
 			select {
