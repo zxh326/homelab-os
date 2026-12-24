@@ -23,23 +23,6 @@ interface ClientListViewProps {
   onSelectClient: (id: string) => void;
 }
 
-function BluetoothIcon({ size = 16.5, strokeWidth = 1.9 }: { size?: number; strokeWidth?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m7 7 10 10-5 5V2l5 5L7 17" />
-    </svg>
-  );
-}
 
 function resolveClientUplink(c: ClientDevice, apNodes: ApRadioNode[]): string | undefined {
   if (c.uplinkLabel) return c.uplinkLabel;
@@ -335,7 +318,7 @@ export function ClientListView({
   selectedClientId,
   control,
   managedClient,
-  onSubTabChange,
+  onSubTabChange: _onSubTabChange,
   onOpenTimeline,
   onSelectClient,
 }: ClientListViewProps) {
@@ -399,9 +382,6 @@ export function ClientListView({
           title={tr("网络终端")}
           right={
             <div className="u5-glass-pill">
-              <button type="button" onClick={() => onSubTabChange("bluetooth")} aria-label={tr("蓝牙终端")} title={tr("蓝牙终端")}>
-                <BluetoothIcon size={16.5} strokeWidth={1.9} />
-              </button>
               <button type="button" onClick={() => onOpenTimeline?.()} aria-label={tr("时光机")} title={tr("时光机")}>
                 <TimeMachine size={16.5} strokeWidth={1.9} />
               </button>

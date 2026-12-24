@@ -33,13 +33,14 @@ interface HardwareRadioV5Props {
   subTab: HardwareSubTab;
   onSubTabChange: (tab: HardwareSubTab) => void;
   onSelectClient: (id: string) => void;
-  onNavigateMobileHub?: (dest: "radio" | "speed" | "docker" | "drive" | "settings") => void;
+  onNavigateMobileHub?: (dest: "radio" | "speed" | "settings") => void;
 }
 
 const BASE_SNAP = createLiveBaseSnapshot();
 
 const selectHardwareSlice = (s: TelemetryState) => ({
   router: s.snap.router,
+  mihomo: s.snap.mihomo,
   ports: s.snap.ports,
   apNodes: s.snap.apNodes,
   clients: s.snap.clients,

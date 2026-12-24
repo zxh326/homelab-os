@@ -135,7 +135,7 @@ function OverviewSecurityDnsBlock({
   } else {
     securityMetrics.push({
       label: tr("透明流栈"),
-      value: snap.mihomo.tunStack || "tproxy / fw4",
+      value: snap.mihomo.tunStack || "Surge VIF",
       tone: snap.mihomo.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-2)]",
     });
   }
@@ -423,7 +423,7 @@ export function OverviewClientsSection({
               <span className={`ml-1.5 font-normal ${bandStatusCls}`}>{bandStatusText}</span>
             </span>
             <button type="button" onClick={onOpenFloorplan} className="text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline">
-              {tr("户型图")}
+              {tr("射频分析")}
             </button>
           </div>
           <WifiSignalRuler dots={signalDots} onSelectClient={onOpenClientDetail} />

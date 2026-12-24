@@ -11,10 +11,8 @@ import type { TopologySubTab } from "../components/v5/TopologyV5";
 import type { ClientsSubTab } from "../components/v5/ClientsV5";
 import type { HardwareSubTab } from "../components/v5/HardwareRadioV5";
 import type { ProxySubTab } from "../components/v5/ProxyV5";
-import type { PolicySubTab } from "../components/v5/PolicyV5";
 import type { SpeedMode } from "../components/v5/SpeedV5";
 import type { SettingKey } from "../features/settings/SettingsNavConfig";
-import type { DriveSection } from "../features/drive/DriveView";
 
 export interface AppRoute {
   module: V5Module;
@@ -31,11 +29,8 @@ const VALID_MODULES: readonly V5Module[] = [
   "hardware",
   "timeline",
   "proxy",
-  "policy",
   "console",
   "speed",
-  "docker",
-  "drive",
   "settings",
 ];
 
@@ -46,11 +41,8 @@ const DEFAULT_TABS: Record<V5Module, string> = {
   hardware: "ports",
   timeline: "main",
   proxy: "overview",
-  policy: "zones",
   console: "main",
   speed: "wan",
-  docker: "main",
-  drive: "usage",
   settings: "main",
 };
 
@@ -61,13 +53,10 @@ const VALID_TABS: Record<V5Module, readonly string[]> = {
   hardware: ["ports", "radio"] satisfies readonly HardwareSubTab[],
   timeline: ["main"],
   proxy: ["overview", "policy", "flows"] satisfies readonly ProxySubTab[],
-  policy: ["zones", "unified", "device"] satisfies readonly PolicySubTab[],
   console: ["main"],
   speed: ["wan", "lan", "proxy"] satisfies readonly SpeedMode[],
-  docker: ["main"],
-  drive: ["usage", "files", "wake", "smart", "samba"] satisfies readonly DriveSection[],
   // "main" is the index on phones and the first section on desktop.
-  settings: ["main", "firewall", "wan", "lan", "dns", "portforward", "ddns", "vpn", "sqm", "crontab", "system"] satisfies readonly ("main" | SettingKey)[],
+  settings: ["main", "surge", "lan", "dns", "vpn", "system"] satisfies readonly ("main" | SettingKey)[],
 };
 
 const ROUTE_STORAGE_KEY = "hl-route-v6";
@@ -124,7 +113,7 @@ export function buildRouteUrl(route: AppRoute): string {
   if (route.module === "clients" && route.clientId) {
     params.set("client", route.clientId);
   }
-  if ((route.module === "policy" || route.module === "timeline") && route.policyMac) {
+  if (route.module === "timeline" && route.policyMac) {
     params.set("mac", route.policyMac);
   }
   const qs = params.toString();
@@ -164,17 +153,14 @@ export function resolveInitialRoute(): AppRoute {
   return fromUrl ?? readSavedRoute();
 }
 
-/** What a reload keeps from its history entry: where it was opened from, and the drive folder on the files page. */
+/** What a reload keeps from its history entry: where it was opened from. */
 export function stateAfterReload(state: unknown, route: AppRoute) {
   const old = (state && typeof state === "object" ? state : {}) as {
     hlFrom?: string;
-    hlDrive?: { root?: string; path?: string };
   };
-  const drive = route.module === "drive" && route.tab === "files" ? old.hlDrive : undefined;
   return {
     hlRoute: route,
     ...(old.hlFrom ? { hlFrom: old.hlFrom } : {}),
-    ...(drive?.root ? { hlDriveTab: "files", hlDrive: { root: drive.root, path: drive.path || "/" } } : {}),
   };
 }
 
@@ -275,7 +261,7 @@ export function useRouter() {
         module: mod,
         tab,
         clientId: next.clientId !== undefined ? next.clientId : mod === "clients" && next.module === undefined ? prev.clientId : null,
-        policyMac: next.policyMac !== undefined ? next.policyMac.toUpperCase() : mod === "policy" ? prev.policyMac : "",
+        policyMac: next.policyMac !== undefined ? next.policyMac.toUpperCase() : "",
       };
       if (routesEqual(prev, target)) return;
 
@@ -339,13 +325,6 @@ export function useRouter() {
     navigate({ module: "settings", tab: "main" }, { replace: true });
   }, [navigate]);
 
-  const openDevicePolicy = useCallback(
-    (mac: string) => {
-      navigate({ module: "policy", tab: "device", policyMac: mac.toUpperCase(), clientId: null });
-    },
-    [navigate],
-  );
-
   const openTimeline = useCallback(
     (mac = "") => {
       navigate({ module: "timeline", policyMac: mac, clientId: null });
@@ -362,7 +341,6 @@ export function useRouter() {
     openClient,
     closeClient,
     closeSettingsSection,
-    openDevicePolicy,
     openTimeline,
   };
 }

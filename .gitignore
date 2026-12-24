@@ -25,6 +25,7 @@ auth.json
 /aliases.json
 /client-models.json
 floorplan-layout.json
+deploy/k8s/*.local.yaml
 
 # Local promo material
 /marketing/

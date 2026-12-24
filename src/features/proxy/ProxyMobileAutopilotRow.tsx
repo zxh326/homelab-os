@@ -126,11 +126,17 @@ export function ProxyMobileAutopilotRow() {
 
   if (!data) return null;
 
-  const monthlyLabel = fmtBytes(data.totalMonthlyMb * 1024 * 1024);
-  const capLabel = fmtBytes(data.totalCapMb * 1024 * 1024);
-  const budgetPct = data.totalCapMb > 0 ? Math.min(100, (data.totalMonthlyMb / data.totalCapMb) * 100) : 0;
+  const hosts = Array.isArray(data.hosts) ? data.hosts : [];
+  const lanes = Array.isArray(data.lanes) ? data.lanes : [];
+  if (hosts.length === 0 && lanes.length === 0) return null;
+
+  const totalMonthlyMb = Number.isFinite(data.totalMonthlyMb) ? data.totalMonthlyMb : 0;
+  const totalCapMb = Number.isFinite(data.totalCapMb) ? data.totalCapMb : 0;
+  const monthlyLabel = fmtBytes(totalMonthlyMb * 1024 * 1024);
+  const capLabel = fmtBytes(totalCapMb * 1024 * 1024);
+  const budgetPct = totalCapMb > 0 ? Math.min(100, (totalMonthlyMb / totalCapMb) * 100) : 0;
   const probeSummaryTitle = tr("本月探测 {0} / {1} ({2}%)，存活 {3}，热测 {4}", monthlyLabel, capLabel, budgetPct.toFixed(1), fmtAgo(data.lastLivenessAt), fmtAgo(data.lastWarmAt));
-  const healthyHosts = data.hosts.filter((h) => !h.unknownLeaf && h.reachable && (h.coreEligible || h.bulkEligible)).length;
+  const healthyHosts = hosts.filter((h) => !h.unknownLeaf && h.reachable && (h.coreEligible || h.bulkEligible)).length;
   const modeSummary = data.frozen ? tr("已冻结") : data.mode === "active" ? tr("托管") : data.mode === "dry_run" ? tr("观测") : tr("暂停");
   const shieldCls = data.frozen
     ? "shrink-0 text-[var(--u5-warn)]"

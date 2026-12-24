@@ -1,6 +1,5 @@
 import { tr } from "../../i18n/index.ts";
-import { useEffect, useMemo, useState } from "react";
-import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconCheck as Check,
   IconChevronDown as ChevronDown,
@@ -8,991 +7,582 @@ import {
   IconRefresh as RefreshCw,
   IconSearch as Search,
   IconZap as Zap,
-  IconMore as MoreHorizontal,
 } from "../../components/v5/KubaiIcons";
-import type { MihomoMode, NetworkSnapshot, ProxyGroup, RegionPool } from "../../types/network";
-import {
-  fetchLiveTrafficAnalytics,
-  type LiveTrafficAnalyticsResponse,
-} from "../../engine/liveAdapter";
-import { defaultExpanded, isInternalOrAutoGroup, selectionPath } from "../../engine/monitor";
-import { fmtBytes, fmtCount } from "../../lib/format";
-import { AutopilotCard } from "../../components/AutopilotCard";
-import { CapsuleSeg, MobileGlassHeader, OutlineSeg, SafeModePicker } from "../../components/v5/UniFiPrimitives";
-import {
-  POLICY_MODE_LABELS,
-  cleanPolicyGroupName,
-  isDirectTarget,
-  isRegionPoolEntry,
-  proxyOptionPriority,
-  sortOptionsForGroup,
-  type ProxySubTab,
-} from "./ProxyHelpers";
-import { PolicyGroupIcon } from "./PolicyGroupIcon";
-import { ProxyMobileAutopilotRow } from "./ProxyMobileAutopilotRow";
+import type { MihomoMode, NetworkSnapshot } from "../../types/network";
+import { LiveRefresh, pollVisible } from "../../engine/visiblePolling";
+import { fmtCount } from "../../lib/format";
 import { latencyTextClass } from "../../lib/signalTone";
+import { CapsuleSeg, MobileGlassHeader, OutlineSeg, SafeModePicker } from "../../components/v5/UniFiPrimitives";
+import { cleanPolicyGroupName, isDirectTarget, type ProxySubTab } from "./ProxyHelpers";
+import { PolicyGroupIcon } from "./PolicyGroupIcon";
+import {
+  explainSurgeRule,
+  fetchSurgePolicies,
+  resetSurgeGroupAuto,
+  setSurgePolicyAvoid,
+  type SurgeGroupKind,
+  type SurgePoliciesResponse,
+  type SurgePolicyGroupItem,
+  type SurgePolicyOption,
+  type SurgeRuleExplainResult,
+} from "./surgeApi";
 
-type NodeMap = Map<string, NetworkSnapshot["usNodes"][number]>;
-type PolicySubView = "groups" | "regions" | "rules";
+type PolicySubView = "groups" | "rules";
 
-function LatencyBadge({ nodeName, nodeMap }: { nodeName: string; nodeMap: NodeMap }) {
-  const node = nodeMap.get(nodeName);
-  if (node?.status === "tripped") {
-    return <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-bad)]">{tr("超时")}</span>;
+const KIND_BADGE_STYLE: Record<SurgeGroupKind, string> = {
+  select: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
+  smart: "bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]",
+  fallback: "bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]",
+  "load-balance": "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]",
+  "url-test": "bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]",
+  subnet: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
+};
+
+const SECTION_META: Array<{ id: string; title: string; kinds: SurgeGroupKind[] }> = [
+  { id: "select", title: tr("手动选择策略组"), kinds: ["select", "subnet"] },
+  { id: "smart", title: tr("Smart 智能优选组"), kinds: ["smart", "url-test"] },
+  { id: "auto", title: tr("Fallback / 负载均衡"), kinds: ["fallback", "load-balance"] },
+];
+
+function isAutoGroup(kind: SurgeGroupKind): boolean {
+  return kind === "smart" || kind === "fallback" || kind === "load-balance" || kind === "url-test";
+}
+
+function fmtRelativeTime(tsMs: number): string {
+  if (!tsMs) return tr("尚未测速");
+  const sec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+  if (sec < 10) return tr("刚刚");
+  if (sec < 60) return tr("{0} 秒前", sec);
+  const min = Math.floor(sec / 60);
+  if (min < 60) return tr("{0} 分钟前", min);
+  return tr("{0} 小时前", Math.floor(min / 60));
+}
+
+function NodeLatencyBadge({
+  name,
+  latencyMs,
+  tcpMs,
+  tested,
+  error,
+  showTcp = false,
+}: {
+  name: string;
+  latencyMs: number;
+  tcpMs?: number;
+  tested: boolean;
+  error?: string;
+  showTcp?: boolean;
+}) {
+  if (isDirectTarget(name)) {
+    return <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ok)]">{tr("直连")}</span>;
   }
-  if (!node?.latencyMs) {
-    if (isDirectTarget(nodeName)) {
-      return <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ok)]">{tr("直连")}</span>;
-    }
+  if (/^REJECT/i.test(name.trim())) {
+    return <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-bad)]">{tr("拦截")}</span>;
+  }
+  if (tested && (latencyMs <= 0 || error)) {
+    return (
+      <span
+        className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-bad)]"
+        title={error || tr("连接超时")}
+      >
+        {tr("超时")}
+      </span>
+    );
+  }
+  if (!tested || latencyMs <= 0) {
     return <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">-</span>;
   }
   return (
-    <span className={`u5-mono text-[length:var(--u5-fs-sm)] font-medium ${latencyTextClass(node.latencyMs)}`}>
-      {Math.round(node.latencyMs)} ms
+    <span className="inline-flex items-baseline gap-1.5">
+      <span className={`u5-mono text-[length:var(--u5-fs-sm)] font-medium ${latencyTextClass(latencyMs)}`}>
+        {latencyMs} ms
+      </span>
+      {showTcp && tcpMs != null && tcpMs > 0 && (
+        <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">TCP {tcpMs}</span>
+      )}
     </span>
   );
 }
 
-function PolicyNodeGrid({
+function sortSurgeOptions(options: SurgePolicyOption[]): SurgePolicyOption[] {
+  return [...options].sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    if (a.avoided !== b.avoided) return a.avoided ? 1 : -1;
+    const aDirect = isDirectTarget(a.name);
+    const bDirect = isDirectTarget(b.name);
+    if (aDirect !== bDirect) return aDirect ? -1 : 1;
+    const aFailed = a.tested && a.latencyMs <= 0 && !aDirect;
+    const bFailed = b.tested && b.latencyMs <= 0 && !bDirect;
+    if (aFailed !== bFailed) return aFailed ? 1 : -1;
+    if (a.latencyMs > 0 && b.latencyMs > 0 && a.latencyMs !== b.latencyMs) {
+      return a.latencyMs - b.latencyMs;
+    }
+    return a.name.localeCompare(b.name, "zh-CN");
+  });
+}
+
+function SurgeNodeGrid({
   group,
   colsClass,
-  nodeMap,
-  selectionMap,
-  switchingGroupId,
+  switching,
+  avoidBusy,
   onPickOption,
+  onToggleAvoid,
 }: {
-  group: ProxyGroup;
+  group: SurgePolicyGroupItem;
   colsClass: string;
-  nodeMap: NodeMap;
-  selectionMap: Map<string, string>;
-  switchingGroupId: string | null;
-  onPickOption: (g: ProxyGroup, opt: string) => void;
+  switching: boolean;
+  avoidBusy: string | null;
+  onPickOption: (groupName: string, optionName: string) => void;
+  onToggleAvoid: (policyName: string, nextAvoid: boolean) => void;
 }) {
-  const sortedOpts = sortOptionsForGroup(group.options, nodeMap);
+  const sorted = useMemo(() => sortSurgeOptions(group.options), [group.options]);
+  const supportsAvoid = isAutoGroup(group.kind);
+
   return (
     <div className={`grid min-w-0 gap-2.5 ${colsClass}`}>
-      {sortedOpts.map((opt) => {
-        const active = opt === group.selected;
-        const resolved = selectionPath(opt, selectionMap).at(-1) ?? opt;
-        const node = nodeMap.get(resolved) ?? nodeMap.get(opt);
-        const tier = proxyOptionPriority(opt);
-        const canPick = group.mode === "select" && !active && node?.status !== "tripped" && !switchingGroupId;
+      {sorted.map((opt) => {
+        const isFailed = opt.tested && opt.latencyMs <= 0 && !isDirectTarget(opt.name) && !/^REJECT/i.test(opt.name);
+        const canAvoid = supportsAvoid && !opt.isGroup && !isDirectTarget(opt.name) && !/^REJECT/i.test(opt.name);
+        const canPick = !opt.active && !switching;
 
         return (
-          <button
-            key={opt}
-            type="button"
-            disabled={!canPick && !active}
-            aria-pressed={active}
-            title={selectionPath(opt, selectionMap).join(" → ")}
-            onClick={() => onPickOption(group, opt)}
-            className={`flex min-w-0 flex-col justify-between gap-2 rounded-[var(--u5-r-panel)] border px-4 py-3 text-left transition ${
-              active
+          <div
+            key={opt.name}
+            role="button"
+            tabIndex={canPick ? 0 : -1}
+            aria-pressed={opt.active}
+            onClick={() => {
+              if (canPick) onPickOption(group.name, opt.name);
+            }}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if ((e.key === "Enter" || e.key === " ") && canPick) {
+                e.preventDefault();
+                onPickOption(group.name, opt.name);
+              }
+            }}
+            title={
+              opt.error
+                ? `${opt.name} · ${opt.error}`
+                : opt.resolvedLeaf && opt.resolvedLeaf !== opt.name
+                  ? `${opt.name} → ${opt.resolvedLeaf}`
+                  : opt.name
+            }
+            className={`group flex min-w-0 flex-col justify-between gap-2.5 rounded-[var(--u5-r-panel)] border px-3.5 py-3 text-left transition ${
+              opt.active
                 ? "border-[var(--u5-blue)] bg-[var(--u5-selected)]"
-                : canPick
-                  ? "border-[var(--u5-hairline)] bg-[var(--u5-surface)] hover:border-[var(--u5-blue)]/60 hover:bg-[var(--u5-hover)]"
-                  : "border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/55 opacity-75"
+                : opt.avoided
+                  ? "cursor-pointer border-[var(--u5-warn)]/45 bg-[var(--u5-warn-soft)]/35 opacity-80 hover:opacity-100"
+                  : isFailed
+                    ? "cursor-pointer border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/55 opacity-75 hover:opacity-100"
+                    : "cursor-pointer border-[var(--u5-hairline)] bg-[var(--u5-surface)] hover:border-[var(--u5-blue)]/60 hover:bg-[var(--u5-hover)]"
             }`}
           >
-            <div className="flex min-w-0 items-center justify-between gap-1.5">
-              <span className="flex min-w-0 items-center gap-1.5">
-                {tier === 0 && (
-                  <span className="u5-badge bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]">
-                    {tr("自建")}
-                  </span>
+            <div className="flex min-w-0 items-start justify-between gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                {opt.isGroup && (
+                  <span className="u5-badge bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]">{tr("组")}</span>
+                )}
+                {opt.avoided && (
+                  <span className="u5-badge bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]">{tr("已避开")}</span>
                 )}
                 <span
                   className={`[overflow-wrap:anywhere] text-[length:var(--u5-fs-base)] font-medium ${
-                    active ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink)]"
+                    opt.active ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink)]"
                   }`}
                 >
-                  {cleanPolicyGroupName(opt)}
+                  {cleanPolicyGroupName(opt.name)}
                 </span>
-              </span>
-              {active && <Check size={14} className="shrink-0 text-[var(--u5-blue)]" />}
-            </div>
-
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[length:var(--u5-fs-sm)]">
-              <span
-                className={`[overflow-wrap:anywhere] ${
-                  isDirectTarget(resolved) && resolved !== opt
-                    ? "text-[var(--u5-ok)]"
-                    : "text-[var(--u5-ink-3)]"
-                }`}
-              >
-                {resolved !== opt
-                  ? cleanPolicyGroupName(resolved)
-                  : node?.provider || (isDirectTarget(opt) ? tr("本地出口") : opt === "REJECT" ? tr("拦截") : tr("代理节点"))}
-              </span>
-              <span className="ml-auto shrink-0">
-                <LatencyBadge nodeName={resolved} nodeMap={nodeMap} />
-              </span>
-            </div>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function PolicyRegionsGrid({
-  regionPools,
-  selectionMap,
-  nodeMap,
-}: {
-  regionPools: RegionPool[];
-  selectionMap: Map<string, string>;
-  nodeMap: NodeMap;
-}) {
-  return (
-    <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-      {regionPools.map((rp) => {
-        const bestLeaf = selectionPath(rp.bestNode, selectionMap).at(-1) || rp.bestNode;
-        const availPct = rp.totalCount > 0 ? Math.min(100, (rp.availableCount / rp.totalCount) * 100) : 0;
-        return (
-          <div
-            key={rp.id}
-            className="flex min-w-0 flex-col gap-3 rounded-[var(--u5-r-panel)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] p-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{rp.name}</span>
-              <LatencyBadge nodeName={bestLeaf} nodeMap={nodeMap} />
-            </div>
-            <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-              <span className="truncate">{rp.bestNode || "-"}</span>
-              <span className="shrink-0 text-[var(--u5-ink-3)]">
-                {tr("{0} / {1} 可用", rp.availableCount, rp.totalCount)}
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--u5-subtle)]">
-              <div className="h-full rounded-full bg-[var(--u5-blue)]" style={{ width: `${Math.max(4, availPct)}%` }} />
-            </div>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
-function PolicyRulesView({ snap, compact }: { snap: NetworkSnapshot; compact: boolean }) {
-  const mihomoEvents = snap.systemEvents.filter((e) => e.source === "mihomo").slice(0, 6);
-  return (
-    <div className="flex min-w-0 flex-col gap-6">
-      {compact ? (
-        <ul className="u5-m-card divide-y divide-[var(--u5-hairline)] px-3">
-          {snap.ruleProviders.map((rp) => (
-            <li key={rp.id} className="py-3 text-[length:var(--u5-fs-sm)]">
-              <div className="flex items-baseline justify-between gap-2 font-medium">
-                <span className="[overflow-wrap:anywhere]">{rp.name}</span>
-                <span className="u5-mono shrink-0">{tr("{0} 条", rp.ruleCount.toLocaleString())}</span>
               </div>
-              <div className="mt-1 flex flex-wrap justify-between gap-x-2 text-[var(--u5-ink-2)]">
-                <span>
-                  {rp.target || "—"} / {rp.behavior}
-                </span>
-                <span className="u5-mono">{rp.updatedAt || "—"}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="u5-table">
-            <thead>
-              <tr>
-                <th>{tr("规则集名称")}</th>
-                <th>{tr("匹配类型")}</th>
-                <th>{tr("默认指向")}</th>
-                <th className="text-right">{tr("规则条数")}</th>
-                <th className="text-right">{tr("最近更新")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {snap.ruleProviders.map((rp) => (
-                <tr key={rp.id}>
-                  <td className="u5-mono font-medium text-[var(--u5-ink)]">{rp.name}</td>
-                  <td className="u5-mono text-[length:var(--u5-fs-sm)] uppercase text-[var(--u5-ink-2)]">{rp.behavior || "-"}</td>
-                  <td className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)]">{rp.target || "-"}</td>
-                  <td className="u5-mono text-right font-medium text-[var(--u5-ink)]">
-                    {tr("{0} 条", rp.ruleCount.toLocaleString())}
-                  </td>
-                  <td className="u5-mono text-right text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{rp.updatedAt || "-"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              {opt.active && <Check size={14} className="mt-0.5 shrink-0 text-[var(--u5-blue)]" />}
+            </div>
 
-      {mihomoEvents.length > 0 && (
-        <section className="flex flex-col gap-2 border-t border-[var(--u5-hairline)] pt-4">
-          <span className="u5-sec-title">{tr("近期智能切换记录")}</span>
-          <div className="divide-y divide-[var(--u5-hairline)] text-[length:var(--u5-fs-sm)]">
-            {mihomoEvents.map((ev) => (
-              <div key={ev.id} className="flex items-center justify-between gap-3 py-2">
-                <span className="truncate text-[var(--u5-ink)]">{ev.message}</span>
-                <span className="u5-mono shrink-0 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{ev.time}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
-  );
-}
-
-interface PolicyViewSharedProps {
-  snap: NetworkSnapshot;
-  policySubView: PolicySubView;
-  setPolicySubView: (v: PolicySubView) => void;
-  policyQuery: string;
-  setPolicyQuery: (q: string) => void;
-  primaryPolicyGroups: ProxyGroup[];
-  internalPolicyGroups: ProxyGroup[];
-  filteredPolicyGroups: ProxyGroup[];
-  activePolicyGroup: ProxyGroup | null;
-  setSelectedPolicyGroupId: (id: string) => void;
-  showInternalGroups: boolean;
-  setShowInternalGroups: (fn: (v: boolean) => boolean) => void;
-  regionPoolsList: RegionPool[];
-  totalRules: number;
-  nodeMap: NodeMap;
-  selectionMap: Map<string, string>;
-  switchingGroupId: string | null;
-  busyAction: string | null;
-  analytics24h: LiveTrafficAnalyticsResponse | null;
-  analyticsLoading: boolean;
-  onChangeMode: (mode: MihomoMode) => Promise<void>;
-  onRunDelayTest: (groupName?: string) => Promise<void>;
-  onRunUpdateRules: () => Promise<void>;
-  onPickOption: (g: ProxyGroup, opt: string) => void;
-  onInspectFlows?: (query: string) => void;
-}
-
-function normalizeMatchKey(val: string | undefined): string {
-  return cleanPolicyGroupName((val || "").trim()).toLowerCase();
-}
-
-function PolicyGroupTelemetryCard({
-  group,
-  activeLeaf,
-  ruleProviders,
-  flows,
-  analytics24h,
-  analyticsLoading,
-  onOpenAllRules,
-  onInspectFlows,
-}: {
-  group: ProxyGroup;
-  activeLeaf: string;
-  ruleProviders: NetworkSnapshot["ruleProviders"];
-  flows: NetworkSnapshot["flows"];
-  analytics24h: LiveTrafficAnalyticsResponse | null;
-  analyticsLoading: boolean;
-  onOpenAllRules: () => void;
-  onInspectFlows?: (query: string) => void;
-}) {
-  const rawKey = group.name.trim().toLowerCase();
-  const cleanKey = normalizeMatchKey(group.name);
-  const selectedKey = normalizeMatchKey(group.selected);
-  const leafKey = normalizeMatchKey(activeLeaf);
-
-  const matchesGroupTarget = (value: string | undefined) => {
-    const raw = (value || "").trim().toLowerCase();
-    const cleaned = normalizeMatchKey(value);
-    if (!raw && !cleaned) return false;
-    return (
-      raw === rawKey ||
-      cleaned === cleanKey ||
-      (cleanKey.length >= 2 && (cleaned.includes(cleanKey) || cleanKey.includes(cleaned)))
-    );
-  };
-
-  const matchedProviders = ruleProviders.filter((rp) => matchesGroupTarget(rp.target));
-  const providerRuleSum = matchedProviders.reduce((sum, rp) => sum + (rp.ruleCount || 0), 0);
-
-  const matchesEgressOrRule = (egress: string | undefined, rule: string | undefined) => {
-    if (matchesGroupTarget(egress) || matchesGroupTarget(rule)) return true;
-    const eClean = normalizeMatchKey(egress);
-    return Boolean(eClean && (eClean === selectedKey || eClean === leafKey));
-  };
-
-  const allMatchedRules = (analytics24h?.topRules ?? []).filter((row) =>
-    matchesEgressOrRule(row.egress, row.rule || row.label),
-  );
-  const matchedTopRules = allMatchedRules.slice(0, 8);
-  const matchedRuleSetCount = allMatchedRules.filter((row) =>
-    /^RuleSet\b/i.test(row.label || row.rule || row.key || ""),
-  ).length;
-
-  const matchedProxyRow = (analytics24h?.topProxies ?? []).find(
-    (row) => matchesGroupTarget(row.label || row.key) || normalizeMatchKey(row.label || row.key) === leafKey,
-  );
-
-  const totalBytes =
-    allMatchedRules.length > 0
-      ? allMatchedRules.reduce((sum, r) => sum + r.total, 0)
-      : (matchedProxyRow?.total ?? 0);
-  const upBytes =
-    allMatchedRules.length > 0
-      ? allMatchedRules.reduce((sum, r) => sum + r.up, 0)
-      : (matchedProxyRow?.up ?? 0);
-  const downBytes =
-    allMatchedRules.length > 0
-      ? allMatchedRules.reduce((sum, r) => sum + r.down, 0)
-      : (matchedProxyRow?.down ?? 0);
-  const totalConns =
-    allMatchedRules.length > 0
-      ? allMatchedRules.reduce((sum, r) => sum + r.conns, 0)
-      : (matchedProxyRow?.conns ?? 0);
-
-  const liveFlowCount = flows.filter((f) => matchesEgressOrRule(f.egress, f.ruleMatched)).length;
-
-  return (
-    <section className="flex flex-col gap-3.5 rounded-[var(--u5-r-panel)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="u5-sec-title">{tr("相关命中规则与 24h 流量")}</span>
-          <span className="u5-badge u5-mono bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]">
-            {tr("{0} 条命中规则", allMatchedRules.length)}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenAllRules}
-          className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline"
-        >
-          {tr("查看全部规则集")}
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/75 px-3.5 py-2.5">
-          <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("全部命中规则 24h 流量")}</div>
-          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            {totalBytes > 0 ? fmtBytes(totalBytes) : "—"}
-          </div>
-          <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-            {totalBytes > 0 ? (
-              <>
-                <span className="text-[var(--rate-up)]">↑ {fmtBytes(upBytes)}</span>
-                <span className="mx-1">/</span>
-                <span className="text-[var(--rate-down)]">↓ {fmtBytes(downBytes)}</span>
-              </>
-            ) : (
-              tr("暂无 24h 统计记录")
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/75 px-3.5 py-2.5">
-          <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("全部命中规则连接")}</div>
-          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            {totalConns > 0 ? tr("{0} 次##连接", fmtCount(totalConns)) : "—"}
-          </div>
-          <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-            {liveFlowCount > 0 ? tr("当前活跃 {0} 条连接", liveFlowCount) : tr("当前无活跃连接")}
-          </div>
-        </div>
-
-        <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/75 px-3.5 py-2.5">
-          <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("直接绑定规则集")}</div>
-          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            {tr("{0} 个", matchedProviders.length)}
-          </div>
-          <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-            {providerRuleSum > 0
-              ? tr("共 {0} 条规则", providerRuleSum.toLocaleString())
-              : matchedRuleSetCount > 0
-                ? tr("相关命中 {0} 个规则集", matchedRuleSetCount)
-                : "—"}
-          </div>
-        </div>
-      </div>
-
-      {matchedTopRules.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="u5-table w-full">
-            <thead>
-              <tr>
-                <th>
-                  {allMatchedRules.length > matchedTopRules.length
-                    ? tr("命中规则（24H 前 {0} 条）", matchedTopRules.length)
-                    : tr("命中规则 (24H)")}
-                </th>
-                <th>{tr("当前出口")}</th>
-                <th className="text-right">{tr("上传 / 下载")}</th>
-                <th className="text-right">{tr("连接")}</th>
-                <th className="text-right">{tr("24h 流量")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {matchedTopRules.map((row) => {
-                const label = row.label || row.rule || row.key;
-                return (
-                  <tr
-                    key={row.key}
-                    onClick={() => onInspectFlows?.(label)}
-                    className={onInspectFlows ? "cursor-pointer" : undefined}
+            <div className="flex min-w-0 items-center justify-between gap-2 text-[length:var(--u5-fs-xs)]">
+              <span className="truncate text-[var(--u5-ink-3)]">
+                {opt.resolvedLeaf && opt.resolvedLeaf !== opt.name
+                  ? `→ ${cleanPolicyGroupName(opt.resolvedLeaf)}`
+                  : opt.type || (isDirectTarget(opt.name) ? tr("本地出口") : tr("代理节点"))}
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                {canAvoid && (
+                  <button
+                    type="button"
+                    disabled={avoidBusy === opt.name}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleAvoid(opt.name, !opt.avoided);
+                    }}
+                    className={`rounded-[var(--u5-r-xs)] px-1.5 py-0.5 text-[11px] font-medium transition ${
+                      opt.avoided
+                        ? "bg-[var(--u5-warn-soft)] text-[var(--u5-warn)] hover:bg-[var(--u5-warn)]/20"
+                        : "text-[var(--u5-ink-3)] opacity-0 group-hover:opacity-100 hover:bg-[var(--u5-subtle)] hover:text-[var(--u5-ink)] focus-visible:opacity-100"
+                    }`}
                   >
-                    <td className="u5-mono max-w-[240px] truncate font-medium text-[var(--u5-ink)]" title={label}>
-                      {label}
-                    </td>
-                    <td>
-                      <span
-                        className={`u5-badge ${
-                          row.isProxy
-                            ? "bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]"
-                            : "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
-                        }`}
-                      >
-                        {row.egress || (row.isProxy ? tr("代理") : tr("直连"))}
-                      </span>
-                    </td>
-                    <td className="u5-mono whitespace-nowrap text-right text-[length:var(--u5-fs-sm)]">
-                      <span className="text-[var(--rate-up)]">↑{fmtBytes(row.up)}</span>{" "}
-                      <span className="text-[var(--rate-down)]">↓{fmtBytes(row.down)}</span>
-                    </td>
-                    <td className="u5-mono text-right text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-                      {row.conns > 0 ? fmtCount(row.conns) : "—"}
-                    </td>
-                    <td className="u5-mono text-right font-semibold text-[var(--u5-ink)]">{fmtBytes(row.total)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {matchedProviders.length > 0 && (
-        <div className={matchedTopRules.length > 0 ? "border-t border-[var(--u5-hairline)] pt-3" : ""}>
-          <div className="mb-1.5 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-3)]">{tr("关联规则集明细")}</div>
-          <div className="overflow-x-auto">
-            <table className="u5-table w-full">
-              <thead>
-                <tr>
-                  <th>{tr("规则集名称")}</th>
-                  <th>{tr("匹配类型")}</th>
-                  <th className="text-right">{tr("规则条数")}</th>
-                  <th className="text-right">{tr("最近更新")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {matchedProviders.map((rp) => (
-                  <tr key={rp.id}>
-                    <td className="u5-mono font-medium text-[var(--u5-ink)]">{rp.name}</td>
-                    <td className="u5-mono text-[length:var(--u5-fs-sm)] uppercase text-[var(--u5-ink-2)]">
-                      {rp.behavior || "-"}
-                    </td>
-                    <td className="u5-mono text-right font-medium text-[var(--u5-ink)]">
-                      {tr("{0} 条", rp.ruleCount.toLocaleString())}
-                    </td>
-                    <td className="u5-mono text-right text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-                      {rp.updatedAt || "-"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    {avoidBusy === opt.name ? "..." : opt.avoided ? tr("恢复") : tr("避开")}
+                  </button>
+                )}
+                <NodeLatencyBadge
+                  name={opt.resolvedLeaf || opt.name}
+                  latencyMs={opt.latencyMs}
+                  tcpMs={opt.tcpMs}
+                  tested={opt.tested}
+                  error={opt.error}
+                  showTcp
+                />
+              </div>
+            </div>
           </div>
-        </div>
-      )}
-
-      {matchedTopRules.length === 0 && matchedProviders.length === 0 && (
-        <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/50 px-4 py-4 text-center text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-          {analyticsLoading
-            ? tr("正在加载该策略组近 24 小时命中数据…")
-            : tr("近 24 小时暂无命中该策略组的规则记录，可点击右上角查看全部规则集。")}
-        </div>
-      )}
-    </section>
+        );
+      })}
+    </div>
   );
 }
 
-function PolicyDesktopView({
+function SurgeRulesAndExplainView({
+  data,
   snap,
-  policySubView,
-  setPolicySubView,
-  policyQuery,
-  setPolicyQuery,
-  primaryPolicyGroups,
-  internalPolicyGroups,
-  filteredPolicyGroups,
-  activePolicyGroup,
-  setSelectedPolicyGroupId,
-  showInternalGroups,
-  setShowInternalGroups,
-  regionPoolsList,
-  totalRules,
-  nodeMap,
-  selectionMap,
-  switchingGroupId,
-  busyAction,
-  analytics24h,
-  analyticsLoading,
-  onChangeMode,
-  onRunDelayTest,
-  onRunUpdateRules,
-  onPickOption,
+  compact,
   onInspectFlows,
-}: PolicyViewSharedProps) {
-  const activeRoute = activePolicyGroup ? selectionPath(activePolicyGroup.selected, selectionMap) : [];
-  const activeLeaf = activeRoute.at(-1) ?? activePolicyGroup?.selected ?? "";
+}: {
+  data: SurgePoliciesResponse | null;
+  snap: NetworkSnapshot;
+  compact: boolean;
+  onInspectFlows?: (query: string) => void;
+}) {
+  const [target, setTarget] = useState("github.com");
+  const [sourceIp, setSourceIp] = useState("");
+  const [explaining, setExplaining] = useState(false);
+  const [explainErr, setExplainErr] = useState("");
+  const [explainRes, setExplainRes] = useState<SurgeRuleExplainResult | null>(null);
+
+  const [ruleSort, setRuleSort] = useState<"hits" | "order">("hits");
+  const [ruleQuery, setRuleQuery] = useState("");
+
+  const onlineClients = useMemo(
+    () => snap.clients.filter((c) => c.online && c.ip).slice(0, 20),
+    [snap.clients],
+  );
+
+  const runExplain = async (overrideTarget?: string) => {
+    const q = (overrideTarget ?? target).trim();
+    if (!q || explaining) return;
+    setExplaining(true);
+    setExplainErr("");
+    try {
+      const resp = await explainSurgeRule(q, sourceIp || undefined);
+      if (resp.ok && resp.result) {
+        setExplainRes(resp.result);
+      } else {
+        setExplainErr(resp.error || tr("规则诊断失败"));
+        setExplainRes(null);
+      }
+    } finally {
+      setExplaining(false);
+    }
+  };
+
+  const rules = data?.rules ?? [];
+  const filteredRules = useMemo(() => {
+    const q = ruleQuery.trim().toLowerCase();
+    const list = q
+      ? rules.filter(
+          (r) =>
+            r.rule.toLowerCase().includes(q) ||
+            r.policy.toLowerCase().includes(q) ||
+            r.type.toLowerCase().includes(q),
+        )
+      : rules;
+    return [...list].sort((a, b) => {
+      if (ruleSort === "hits") {
+        if (b.hits !== a.hits) return b.hits - a.hits;
+      }
+      return a.order - b.order;
+    });
+  }, [rules, ruleQuery, ruleSort]);
+
+  const maxHits = useMemo(() => Math.max(1, ...rules.map((r) => r.hits)), [rules]);
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[276px_minmax(0,1fr)] overflow-hidden bg-[var(--u5-canvas)]">
-      <aside className="u5-sticky-rail flex min-h-0 flex-col gap-2.5 !overflow-hidden border-r border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3.5 py-3.5">
-        <CapsuleSeg
-          className="w-full [&>button]:flex-1"
-          value={policySubView}
-          onChange={setPolicySubView}
-          options={[
-            { id: "groups", label: tr("策略组##页签") },
-            { id: "regions", label: tr("地区池##页签") },
-            { id: "rules", label: tr("规则集##页签") },
-          ]}
-        />
-
-        <SafeModePicker mode={snap.mihomo.mode} onConfirmMode={(next) => void onChangeMode(next)} />
-
-        <div className="flex items-center gap-1.5">
-          <div className="u5-search min-w-0 flex-1">
-            <Search size={13} className="shrink-0 text-[var(--u5-ink-3)]" />
-            <input
-              value={policyQuery}
-              onChange={(e) => {
-                setPolicyQuery(e.target.value);
-                if (policySubView !== "groups") setPolicySubView("groups");
-              }}
-              placeholder={tr("搜索策略组或节点")}
-              aria-label={tr("搜索策略组或节点")}
-            />
+    <div className="flex min-w-0 flex-col gap-5">
+      {/* Surge rule explain simulator */}
+      <section className="flex flex-col gap-3.5 rounded-[var(--u5-r-panel)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="u5-sec-title">{tr("Surge 规则命中诊断")}</span>
+            <span className="u5-badge u5-mono bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]">rule explain</span>
           </div>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunDelayTest()}
-            title={tr("全部测延迟")}
-            className="u5-btn u5-btn-secondary shrink-0"
-          >
-            <Zap size={12} className={busyAction === "delay" ? "animate-pulse text-[var(--u5-blue)]" : ""} />
-            <span>{busyAction === "delay" ? tr("测速中…") : tr("全部测延迟")}</span>
-          </button>
-        </div>
-
-        <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-y-contain border-t border-[var(--u5-hairline)] px-1 pb-6 pt-2.5">
-          <div className="mb-1 flex items-center justify-between px-2 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-3)]">
-            <span>{tr("核心策略组 ({0})", primaryPolicyGroups.length)}</span>
-            <span>{tr("当前延迟")}</span>
-          </div>
-          {filteredPolicyGroups.map((g) => {
-            const isSel = policySubView === "groups" && activePolicyGroup?.id === g.id;
-            const leaf = selectionPath(g.selected, selectionMap).at(-1) ?? g.selected;
-            const leafIsDirect = isDirectTarget(leaf);
-            const displayName = cleanPolicyGroupName(g.name);
-            return (
+          <div className="flex flex-wrap items-center gap-1.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+            {["github.com", "openai.com", "apple.com", "bilibili.com"].map((sample) => (
               <button
-                key={g.id}
+                key={sample}
                 type="button"
                 onClick={() => {
-                  setPolicySubView("groups");
-                  setSelectedPolicyGroupId(g.id);
+                  setTarget(sample);
+                  void runExplain(sample);
                 }}
-                aria-pressed={isSel}
-                className={`flex w-full shrink-0 items-center justify-between gap-2 rounded-[var(--u5-r-sm)] px-2 py-1.5 text-left transition ${
-                  isSel
-                    ? "bg-[var(--u5-selected)] text-[var(--u5-ink)]"
-                    : "text-[var(--u5-ink-2)] hover:bg-[var(--u5-hover)] hover:text-[var(--u5-ink)]"
-                }`}
+                className="u5-mono rounded-[var(--u5-r-xs)] bg-[var(--u5-subtle)] px-2 py-0.5 text-[var(--u5-ink-2)] transition hover:bg-[var(--u5-hover)] hover:text-[var(--u5-blue)]"
               >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <PolicyGroupIcon name={g.name} active={isSel} />
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className={`truncate text-[length:var(--u5-fs-sm)] leading-[1.3] ${
-                        isSel ? "font-medium text-[var(--u5-blue)]" : "font-medium text-[var(--u5-ink)]"
-                      }`}
-                    >
-                      {displayName}
-                    </div>
-                    <div className="u5-mono mt-0.5 truncate text-[length:var(--u5-fs-xs)] leading-[1.2] text-[var(--u5-ink-3)]">
-                      {leafIsDirect ? tr("WAN 直连") : cleanPolicyGroupName(leaf)}
-                    </div>
-                  </div>
-                </div>
-                <div className="shrink-0">
-                  <LatencyBadge nodeName={leaf} nodeMap={nodeMap} />
-                </div>
+                {sample}
               </button>
-            );
-          })}
-
-          {internalPolicyGroups.length > 0 && !policyQuery.trim() && (
-            <button
-              type="button"
-              onClick={() => setShowInternalGroups((v) => !v)}
-              className="mt-1 flex items-center justify-center gap-1 rounded-[var(--u5-r-sm)] py-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)] hover:bg-[var(--u5-hover)] hover:text-[var(--u5-blue)]"
-            >
-              <ChevronDown size={12} className={`transition-transform ${showInternalGroups ? "rotate-180" : ""}`} />
-              <span>{showInternalGroups ? tr("收起底层分组") : tr("展开底层分组 ({0})", internalPolicyGroups.length)}</span>
-            </button>
-          )}
-        </div>
-
-        <div className="u5-mono flex items-center justify-between border-t border-[var(--u5-hairline)] pt-3 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-          <span>
-            {snap.mihomo.version}
-            {typeof snap.mihomo.memoryMb === "number" && snap.mihomo.memoryMb > 0
-              ? ` / ${fmtBytes(snap.mihomo.memoryMb * 1024 * 1024)}`
-              : ""}
-          </span>
-          <span>{tr("{0} 条规则", totalRules.toLocaleString())}</span>
-        </div>
-      </aside>
-
-      <main className="u5-pane-scroll flex min-h-0 min-w-0 flex-col gap-5 bg-[var(--u5-canvas)] px-8 py-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {policySubView === "groups" && activePolicyGroup ? (
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="flex items-center gap-2.5">
-                <PolicyGroupIcon name={activePolicyGroup.name} active />
-                <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">
-                  {cleanPolicyGroupName(activePolicyGroup.name)}
-                </span>
-                <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
-                  {tr("{0} / {1} 项", POLICY_MODE_LABELS[activePolicyGroup.mode], activePolicyGroup.options.length)}
-                </span>
-                <LatencyBadge nodeName={activeLeaf} nodeMap={nodeMap} />
-              </div>
-              <div className="u5-mono truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-                {tr("当前链路：")}
-                <span className={isDirectTarget(activeLeaf) ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink)]"}>
-                  {switchingGroupId === activePolicyGroup.id
-                    ? tr("正在切换...")
-                    : activeRoute.map((step) => cleanPolicyGroupName(step)).join(" → ") || "-"}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">
-                {policySubView === "regions"
-                  ? tr("地区节点池 ({0})", regionPoolsList.length)
-                  : tr("规则集合与故障记录 ({0})", snap.ruleProviders.length)}
-              </span>
-              <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-                {tr("{0} / {1} / 共 {2} 条分流规则", snap.mihomo.version, snap.mihomo.tunStack, totalRules.toLocaleString())}
-              </span>
-            </div>
-          )}
-
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onRunUpdateRules()}
-              title={tr("更新分流规则")}
-              className="u5-btn u5-btn-secondary"
-            >
-              <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin text-[var(--u5-blue)]" : ""} />
-              <span>{tr("更新规则")}</span>
-            </button>
+            ))}
           </div>
         </div>
 
-        <div className="rounded-[var(--u5-r-ctrl)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3.5 py-1 [&>section]:!gap-2 [&>section]:!border-b-0 [&>section]:!pb-0">
-          <AutopilotCard variant="flat" />
-        </div>
-
-        {policySubView === "groups" && activePolicyGroup && (
-          <>
-            <section className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="u5-sec-title">{tr("候选节点 ({0})", activePolicyGroup.options.length)}</span>
-                <button
-                  type="button"
-                  disabled={busyAction !== null}
-                  onClick={() => void onRunDelayTest(activePolicyGroup.name)}
-                  className="u5-btn u5-btn-secondary"
-                >
-                  <Zap
-                    size={13}
-                    className={busyAction === `delay:${activePolicyGroup.name}` ? "animate-pulse text-[var(--u5-blue)]" : ""}
-                  />
-                  <span>{busyAction === `delay:${activePolicyGroup.name}` ? tr("测延迟中...") : tr("本组测延迟")}</span>
-                </button>
-              </div>
-              <PolicyNodeGrid
-                group={activePolicyGroup}
-                colsClass="grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
-                nodeMap={nodeMap}
-                selectionMap={selectionMap}
-                switchingGroupId={switchingGroupId}
-                onPickOption={onPickOption}
-              />
-            </section>
-
-            <PolicyGroupTelemetryCard
-              group={activePolicyGroup}
-              activeLeaf={activeLeaf}
-              ruleProviders={snap.ruleProviders}
-              flows={snap.flows}
-              analytics24h={analytics24h}
-              analyticsLoading={analyticsLoading}
-              onOpenAllRules={() => setPolicySubView("rules")}
-              onInspectFlows={onInspectFlows}
-            />
-          </>
-        )}
-
-        {policySubView === "regions" && (
-          <PolicyRegionsGrid regionPools={regionPoolsList} selectionMap={selectionMap} nodeMap={nodeMap} />
-        )}
-        {policySubView === "rules" && <PolicyRulesView snap={snap} compact={false} />}
-      </main>
-    </div>
-  );
-}
-
-function PolicyMobileView({
-  snap,
-  policySubView,
-  setPolicySubView,
-  policyQuery,
-  setPolicyQuery,
-  primaryPolicyGroups,
-  internalPolicyGroups,
-  filteredPolicyGroups,
-  showInternalGroups,
-  setShowInternalGroups,
-  regionPoolsList,
-  nodeMap,
-  selectionMap,
-  switchingGroupId,
-  busyAction,
-  openGroups,
-  setOpenGroups,
-  bulkOpen,
-  setBulkOpen,
-  onSubTabChange,
-  onChangeMode,
-  onRunDelayTest,
-  onRunUpdateRules,
-  onPickOption,
-}: PolicyViewSharedProps & {
-  openGroups: Record<string, boolean>;
-  setOpenGroups: (val: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>)) => void;
-  bulkOpen: boolean;
-  setBulkOpen: (v: boolean) => void;
-  onSubTabChange: (tab: ProxySubTab) => void;
-}) {
-  return (
-    <div className="flex w-full flex-col gap-2.5 px-4 py-2.5">
-      <MobileGlassHeader
-        title={tr("代理与连接")}
-        right={
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent("homelab:open-search"))}
-            aria-label={tr("全局搜索")}
-            className="u5-glass-btn"
-          >
-            <Search size={17} strokeWidth={1.9} />
-          </button>
-        }
-      />
-      <OutlineSeg
-        ariaLabel={tr("代理页面切换")}
-        value="policy"
-        onChange={onSubTabChange}
-        options={[
-          { id: "overview", label: tr("流向") },
-          { id: "policy", label: tr("策略与节点") },
-          { id: "flows", label: tr("实时连接") },
-        ]}
-      />
-
-      <div className="flex items-center gap-2">
-        <SafeModePicker mode={snap.mihomo.mode} compact onConfirmMode={(next) => void onChangeMode(next)} />
-        {policySubView === "groups" ? (
-          <div className="u5-search u5-search-raised min-w-0 flex-1">
-            <Search size={13} className="shrink-0 text-[var(--u5-ink-3)]" />
-            <input
-              value={policyQuery}
-              onChange={(e) => {
-                setPolicyQuery(e.target.value);
-                setOpenGroups({});
-              }}
-              placeholder={tr("搜索策略组或节点")}
-              aria-label={tr("搜索策略组或节点")}
-            />
-          </div>
-        ) : (
-          <div className="flex-1" />
-        )}
-        <button
-          type="button"
-          className={`u5-btn u5-btn-secondary u5-btn-icon shrink-0 ${bulkOpen ? "!border-[var(--u5-blue)] !text-[var(--u5-blue)]" : ""}`}
-          aria-expanded={bulkOpen}
-          aria-label={tr("更多操作")}
-          onClick={() => setBulkOpen(!bulkOpen)}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runExplain();
+          }}
+          className="flex flex-col gap-2 sm:flex-row sm:items-center"
         >
-          <MoreHorizontal size={16} strokeWidth={1.9} aria-hidden="true" />
-          <span className="sr-only">{tr("更多操作")}</span>
-        </button>
-      </div>
-
-      {bulkOpen && (
-        <div className="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunUpdateRules()}
-            className="u5-btn u5-btn-secondary shrink-0"
-          >
-            <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin" : ""} />
-            <span>{tr("更新规则")}</span>
-          </button>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunDelayTest()}
-            className="u5-btn u5-btn-primary shrink-0"
-          >
-            <Zap size={13} />
-            <span>{busyAction === "delay" ? tr("测延迟中...") : tr("全部测延迟")}</span>
-          </button>
-        </div>
-      )}
-
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--u5-hairline)]" role="tablist" aria-label={tr("策略子视图")}>
-        {(
-          [
-            { id: "groups", label: tr("策略组 {0}", primaryPolicyGroups.length) },
-            { id: "regions", label: tr("地区池 {0}", regionPoolsList.length) },
-            { id: "rules", label: tr("规则集 {0}", snap.ruleProviders.length) },
-          ] as const
-        ).map((item) => {
-          const active = policySubView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setPolicySubView(item.id)}
-              className={`-mb-px flex-1 border-b-2 py-1.5 text-center text-[length:var(--u5-fs-sm)] transition ${
-                active
-                  ? "border-[var(--u5-blue)] font-medium text-[var(--u5-blue)]"
-                  : "border-transparent font-medium text-[var(--u5-ink-2)]"
-              }`}
+          <div className="u5-search flex-1">
+            <Search size={14} className="shrink-0 text-[var(--u5-ink-3)]" />
+            <input
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              placeholder={tr("输入域名或完整 URL，例如 api.openai.com / https://example.com")}
+              aria-label={tr("诊断目标域名或 URL")}
+            />
+          </div>
+          {onlineClients.length > 0 && (
+            <select
+              aria-label={tr("模拟来源设备")}
+              value={sourceIp}
+              onChange={(e) => setSourceIp(e.target.value)}
+              className="h-9 rounded-[var(--u5-r-ctrl)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-2.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)] outline-none focus:border-[var(--u5-blue)] sm:w-[190px]"
             >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+              <option value="">{tr("来源：默认本机")}</option>
+              {onlineClients.map((c) => (
+                <option key={c.id} value={c.ip}>
+                  {c.alias || c.name} ({c.ip})
+                </option>
+              ))}
+            </select>
+          )}
+          <button type="submit" disabled={explaining || !target.trim()} className="u5-btn u5-btn-primary shrink-0">
+            <Zap size={13} />
+            <span>{explaining ? tr("诊断中...") : tr("模拟分流")}</span>
+          </button>
+        </form>
 
-      {policySubView === "groups" && (
-        <section className="u5-m-card divide-y divide-[var(--u5-hairline)] overflow-hidden">
-          {!policyQuery.trim() && <ProxyMobileAutopilotRow />}
-          {filteredPolicyGroups.map((g) => {
-            const expanded = Object.hasOwn(openGroups, g.id) ? openGroups[g.id] : Boolean(policyQuery.trim());
-            const route = selectionPath(g.selected, selectionMap);
-            const leaf = route.at(-1) || g.selected;
-            const leafIsDirect = isDirectTarget(leaf);
-            const groupTesting = busyAction === `delay:${g.name}`;
-            const displayName = cleanPolicyGroupName(g.name);
+        {explainErr && (
+          <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-bad-soft)] px-3 py-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-bad)]">
+            {explainErr}
+          </div>
+        )}
 
-            return (
-              <div key={g.id} className="flex min-w-0 flex-col">
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => setOpenGroups((prev) => ({ ...prev, [g.id]: !expanded }))}
-                  className="flex w-full min-w-0 items-center justify-between gap-2.5 px-4 py-3 text-left active:bg-[var(--u5-hover)]"
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <PolicyGroupIcon name={g.name} active={expanded} compact />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
-                          {displayName}
-                        </span>
-                        <span className="u5-mono shrink-0 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                          {POLICY_MODE_LABELS[g.mode]} / {g.options.length}
-                        </span>
-                      </div>
-                      <div className="u5-mono mt-0.5 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)] [overflow-wrap:anywhere]">
-                        {switchingGroupId === g.id
-                          ? tr("正在切换…")
-                          : expanded
-                            ? route.map((step) => cleanPolicyGroupName(step)).join(" → ") || "—"
-                            : leafIsDirect
-                              ? tr("WAN 直连")
-                              : cleanPolicyGroupName(leaf)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {!expanded && (
-                      <span className="whitespace-nowrap">
-                        <LatencyBadge nodeName={leaf} nodeMap={nodeMap} />
-                      </span>
-                    )}
-                    <ChevronRight
-                      size={14}
-                      className={`shrink-0 text-[var(--u5-ink-3)] transition-transform ${
-                        expanded ? "rotate-90 text-[var(--u5-blue)]" : ""
-                      }`}
-                    />
-                  </div>
-                </button>
-                {expanded && (
-                  <div className="flex flex-col gap-3 border-t border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/35 px-4 py-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("当前：{0}", leaf)}</span>
-                      <button
-                        type="button"
-                        disabled={busyAction !== null}
-                        onClick={() => void onRunDelayTest(g.name)}
-                        className="u5-btn u5-btn-secondary shrink-0"
-                      >
-                        <Zap size={11} className={groupTesting ? "animate-pulse text-[var(--u5-blue)]" : ""} />
-                        <span>{groupTesting ? tr("测延迟中…") : tr("测延迟")}</span>
-                      </button>
-                    </div>
-                    <PolicyNodeGrid
-                      group={g}
-                      colsClass="grid-cols-2"
-                      nodeMap={nodeMap}
-                      selectionMap={selectionMap}
-                      switchingGroupId={switchingGroupId}
-                      onPickOption={onPickOption}
-                    />
+        {explainRes && (
+          <div className="flex flex-col gap-3 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)]/65 p-3.5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-surface)] p-3">
+                <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("命中规则")}</div>
+                <div className="u5-mono mt-1 break-all text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">
+                  {explainRes.rule || "FINAL"}
+                </div>
+                {explainRes["rule-source"] && (
+                  <div className="u5-mono mt-1 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                    {explainRes["rule-source"].file}:{explainRes["rule-source"].line}
                   </div>
                 )}
               </div>
-            );
-          })}
-          {internalPolicyGroups.length > 0 && !policyQuery.trim() && (
-            <button
-              type="button"
-              onClick={() => setShowInternalGroups((v) => !v)}
-              className="flex w-full items-center justify-center gap-1.5 py-2.5 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink-2)]"
-            >
-              <ChevronDown size={13} className={`transition-transform ${showInternalGroups ? "rotate-180" : ""}`} />
-              <span>{showInternalGroups ? tr("收起底层分组") : tr("展开底层与自动分组 ({0})", internalPolicyGroups.length)}</span>
-            </button>
-          )}
-        </section>
-      )}
 
-      {policySubView === "regions" && (
-        <PolicyRegionsGrid regionPools={regionPoolsList} selectionMap={selectionMap} nodeMap={nodeMap} />
-      )}
-      {policySubView === "rules" && <PolicyRulesView snap={snap} compact />}
+              <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-surface)] p-3">
+                <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("最终出口节点")}</div>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <span
+                    className={`u5-badge font-semibold ${
+                      isDirectTarget(explainRes.final)
+                        ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                        : /^REJECT/i.test(explainRes.final)
+                          ? "bg-[var(--u5-bad-soft)] text-[var(--u5-bad)]"
+                          : "bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]"
+                    }`}
+                  >
+                    {cleanPolicyGroupName(explainRes.final || explainRes["rule-policy"])}
+                  </span>
+                  {explainRes["final-type"] && (
+                    <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                      {explainRes["final-type"]}
+                    </span>
+                  )}
+                </div>
+                <div className="u5-mono mt-1 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                  {tr("规则耗时 {0} ms", explainRes["duration-ms"].toFixed(2))}
+                </div>
+              </div>
+
+              <div className="rounded-[var(--u5-r-sm)] bg-[var(--u5-surface)] p-3">
+                <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("策略决策链路")}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-[length:var(--u5-fs-xs)]">
+                  {explainRes.steps && explainRes.steps.length > 0 ? (
+                    explainRes.steps.map((st, idx) => (
+                      <span key={`${st.group}-${idx}`} className="inline-flex items-center gap-1">
+                        {idx > 0 && <span className="text-[var(--u5-ink-3)]">→</span>}
+                        <span
+                          className="rounded bg-[var(--u5-subtle)] px-1.5 py-0.5 font-medium text-[var(--u5-ink)]"
+                          title={`${st.type} · ${st.reason}`}
+                        >
+                          {cleanPolicyGroupName(st.group)}
+                        </span>
+                      </span>
+                    ))
+                  ) : (
+                    <span className="font-medium text-[var(--u5-ink)]">
+                      {cleanPolicyGroupName(explainRes["rule-policy"] || explainRes.final)}
+                    </span>
+                  )}
+                  {explainRes.steps && explainRes.steps.length > 0 && (
+                    <>
+                      <span className="text-[var(--u5-ink-3)]">→</span>
+                      <span className="font-semibold text-[var(--u5-blue)]">
+                        {cleanPolicyGroupName(explainRes.final)}
+                      </span>
+                    </>
+                  )}
+                </div>
+                {explainRes["matched-sub-rules"]?.length > 0 && (
+                  <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                    {tr("子规则：{0}", explainRes["matched-sub-rules"].join(", "))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Surge rule-usage table */}
+      <section className="flex flex-col gap-3 rounded-[var(--u5-r-panel)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <span className="u5-sec-title">{tr("Surge 生效规则与命中统计")}</span>
+            <span className="u5-badge u5-mono bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]">
+              {tr("{0} 条规则 · 累计命中 {1} 次", rules.length, fmtCount(data?.totalRuleHits ?? 0))}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <CapsuleSeg<"hits" | "order">
+              value={ruleSort}
+              onChange={setRuleSort}
+              options={[
+                { id: "hits", label: tr("按命中排行") },
+                { id: "order", label: tr("按配置顺序") },
+              ]}
+            />
+            <div className="u5-search w-full sm:w-[210px]">
+              <Search size={13} className="shrink-0 text-[var(--u5-ink-3)]" />
+              <input
+                value={ruleQuery}
+                onChange={(e) => setRuleQuery(e.target.value)}
+                placeholder={tr("筛选规则或策略")}
+                aria-label={tr("筛选规则或策略")}
+              />
+            </div>
+          </div>
+        </div>
+
+        {compact ? (
+          <ul className="divide-y divide-[var(--u5-hairline)]">
+            {filteredRules.slice(0, 80).map((r) => (
+              <li
+                key={`${r.order}-${r.rule}`}
+                onClick={() => onInspectFlows?.(r.pattern || r.type)}
+                className="flex items-center justify-between gap-2 py-2.5 text-[length:var(--u5-fs-sm)]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="u5-badge u5-mono bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">{r.type}</span>
+                    {r.policy && (
+                      <span className="u5-badge bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]">
+                        {cleanPolicyGroupName(r.policy)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="u5-mono mt-1 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink)]">
+                    {r.pattern || r.rule}
+                  </div>
+                </div>
+                <span className="u5-mono shrink-0 font-semibold text-[var(--u5-ink)]">
+                  {r.hits > 0 ? fmtCount(r.hits) : "—"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="u5-table w-full table-fixed">
+              <colgroup>
+                <col style={{ width: "6%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "44%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "18%" }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>{tr("规则类型")}</th>
+                  <th>{tr("匹配条件")}</th>
+                  <th>{tr("指向策略")}</th>
+                  <th className="text-right">{tr("命中次数")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRules.slice(0, 120).map((r) => {
+                  const pct = r.hits > 0 ? Math.max(4, Math.min(100, (r.hits / maxHits) * 100)) : 0;
+                  return (
+                    <tr
+                      key={`${r.order}-${r.rule}`}
+                      onClick={() => onInspectFlows?.(r.pattern || r.type)}
+                      className={onInspectFlows ? "cursor-pointer" : undefined}
+                    >
+                      <td className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{r.order}</td>
+                      <td>
+                        <span className="u5-badge u5-mono bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">{r.type}</span>
+                      </td>
+                      <td className="u5-mono truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink)]" title={r.rule}>
+                        {r.pattern || r.rule}
+                      </td>
+                      <td>
+                        {r.policy ? (
+                          <span
+                            className={`u5-badge ${
+                              isDirectTarget(r.policy)
+                                ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                                : /^REJECT/i.test(r.policy)
+                                  ? "bg-[var(--u5-bad-soft)] text-[var(--u5-bad)]"
+                                  : "bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]"
+                            }`}
+                          >
+                            {cleanPolicyGroupName(r.policy)}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--u5-ink-3)]">—</span>
+                        )}
+                      </td>
+                      <td className="text-right">
+                        {r.hits > 0 ? (
+                          <div className="flex items-center justify-end gap-2">
+                            <div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-[var(--u5-subtle)] sm:block">
+                              <div className="h-full rounded-full bg-[var(--u5-blue)]" style={{ width: `${pct}%` }} />
+                            </div>
+                            <span className="u5-mono min-w-[44px] font-semibold text-[var(--u5-ink)]">
+                              {fmtCount(r.hits)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="u5-mono text-[var(--u5-ink-3)]">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -1013,7 +603,6 @@ interface ProxyPolicyTabProps {
 export function ProxyPolicyTab({
   snap,
   compact,
-  totalRules,
   busyAction,
   onSubTabChange,
   onChangeMode,
@@ -1022,111 +611,506 @@ export function ProxyPolicyTab({
   onRunUpdateRules,
   onInspectFlows,
 }: ProxyPolicyTabProps) {
-  const [policySubView, setPolicySubView] = useState<PolicySubView>("groups");
-  const [policyQuery, setPolicyQuery] = useState("");
-  const [selectedPolicyGroupId, setSelectedPolicyGroupId] = useState("");
+  const [subView, setSubView] = useState<PolicySubView>("groups");
+  const [data, setData] = useState<SurgePoliciesResponse | null>(null);
+  const [query, setQuery] = useState("");
+  const [selectedName, setSelectedName] = useState<string>("");
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const [showInternalGroups, setShowInternalGroups] = useState(false);
-  const [switchingGroupId, setSwitchingGroupId] = useState<string | null>(null);
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [analytics24h, setAnalytics24h] = useState<{ data: LiveTrafficAnalyticsResponse | null; loading: boolean }>({
-    data: null,
-    loading: true,
-  });
-  useDeferPageUpdate(bulkOpen || !!busyAction);
+  const [switchingGroup, setSwitchingGroup] = useState<string | null>(null);
+  const [avoidBusy, setAvoidBusy] = useState<string | null>(null);
+  const [autoBusy, setAutoBusy] = useState<string | null>(null);
+
+  const liveRefresh = useContext(LiveRefresh);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const loadPolicies = useCallback(async () => {
+    if (document.hidden) return;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const res = await fetchSurgePolicies(ctrl.signal);
+    if (!ctrl.signal.aborted && res) {
+      setData(res);
+    }
+  }, []);
 
   useEffect(() => {
-    if (compact) return;
-    const ctrl = new AbortController();
-    void fetchLiveTrafficAnalytics("24h", "", "", ctrl.signal).then((res) => {
-      if (ctrl.signal.aborted) return;
-      setAnalytics24h({ data: res && res.ok ? res : null, loading: false });
-    });
-    return () => ctrl.abort();
-  }, [compact]);
+    const stop = pollVisible(loadPolicies, () => abortRef.current?.abort(), 8000, liveRefresh);
+    return () => stop();
+  }, [loadPolicies, liveRefresh]);
 
-  const nodeMap = useMemo(() => new Map(snap.usNodes.map((n) => [n.name, n])), [snap.usNodes]);
-  const selectionMap = useMemo(
-    () => new Map(snap.proxyGroups.map((g) => [g.name, g.selected])),
-    [snap.proxyGroups],
-  );
-  const primaryPolicyGroups = useMemo(
-    () => snap.proxyGroups.filter((g) => !isInternalOrAutoGroup(g)),
-    [snap.proxyGroups],
-  );
-  const internalPolicyGroups = useMemo(
-    () => snap.proxyGroups.filter(isInternalOrAutoGroup),
-    [snap.proxyGroups],
-  );
-  const filteredPolicyGroups = useMemo(() => {
-    const q = policyQuery.trim().toLowerCase();
-    const base = showInternalGroups || q ? [...primaryPolicyGroups, ...internalPolicyGroups] : primaryPolicyGroups;
-    if (!q) return base;
-    return base.filter(
+  const groups = data?.groups ?? [];
+
+  const filteredGroups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return groups;
+    return groups.filter(
       (g) =>
         g.name.toLowerCase().includes(q) ||
         g.selected.toLowerCase().includes(q) ||
-        g.options.some((opt) => opt.toLowerCase().includes(q)),
+        g.resolvedLeaf.toLowerCase().includes(q) ||
+        g.options.some((o) => o.name.toLowerCase().includes(q)),
     );
-  }, [primaryPolicyGroups, internalPolicyGroups, showInternalGroups, policyQuery]);
+  }, [groups, query]);
 
-  const regionPoolsList = useMemo(() => {
-    const filtered = snap.regionPools.filter(isRegionPoolEntry);
-    return filtered.length > 0 ? filtered : snap.regionPools;
-  }, [snap.regionPools]);
+  useEffect(() => {
+    if (filteredGroups.length === 0) return;
+    if (!selectedName || !filteredGroups.some((g) => g.name === selectedName)) {
+      setSelectedName(filteredGroups[0].name);
+    }
+  }, [filteredGroups, selectedName]);
 
-  const activePolicyGroup: ProxyGroup | null =
-    filteredPolicyGroups.find((g) => g.id === selectedPolicyGroupId) ??
-    filteredPolicyGroups.find((g) => defaultExpanded(g)) ??
-    filteredPolicyGroups[0] ??
-    null;
+  const activeGroup = useMemo(
+    () => filteredGroups.find((g) => g.name === selectedName) ?? filteredGroups[0] ?? null,
+    [filteredGroups, selectedName],
+  );
 
-  const handlePickOption = (group: ProxyGroup, opt: string) => {
-    if (switchingGroupId || group.mode !== "select" || group.selected === opt) return;
-    setSwitchingGroupId(group.id);
-    void onSelectProxy(group.name, opt).finally(() => {
-      setSwitchingGroupId(null);
-    });
+  const activeFlowCount = useMemo(() => {
+    if (!activeGroup) return 0;
+    const gKey = activeGroup.name.toLowerCase();
+    const leafKey = activeGroup.resolvedLeaf.toLowerCase();
+    return snap.flows.filter((f) => {
+      const e = f.egress.toLowerCase();
+      return e === gKey || e === leafKey;
+    }).length;
+  }, [activeGroup, snap.flows]);
+
+  const handlePickOption = async (groupName: string, optionName: string) => {
+    if (switchingGroup) return;
+    setSwitchingGroup(groupName);
+    try {
+      await onSelectProxy(groupName, optionName);
+      await loadPolicies();
+    } finally {
+      setSwitchingGroup(null);
+    }
   };
 
-  const shared: PolicyViewSharedProps = {
-    snap,
-    policySubView,
-    setPolicySubView,
-    policyQuery,
-    setPolicyQuery,
-    primaryPolicyGroups,
-    internalPolicyGroups,
-    filteredPolicyGroups,
-    activePolicyGroup,
-    setSelectedPolicyGroupId,
-    showInternalGroups,
-    setShowInternalGroups,
-    regionPoolsList,
-    totalRules,
-    nodeMap,
-    selectionMap,
-    switchingGroupId,
-    busyAction,
-    analytics24h: analytics24h.data,
-    analyticsLoading: analytics24h.loading,
-    onChangeMode,
-    onRunDelayTest,
-    onRunUpdateRules,
-    onPickOption: handlePickOption,
-    onInspectFlows,
+  const handleToggleAvoid = async (policyName: string, nextAvoid: boolean) => {
+    if (avoidBusy) return;
+    setAvoidBusy(policyName);
+    try {
+      await setSurgePolicyAvoid(policyName, nextAvoid);
+      await loadPolicies();
+    } finally {
+      setAvoidBusy(null);
+    }
   };
 
-  return compact ? (
-    <PolicyMobileView
-      {...shared}
-      openGroups={openGroups}
-      setOpenGroups={setOpenGroups}
-      bulkOpen={bulkOpen}
-      setBulkOpen={setBulkOpen}
-      onSubTabChange={onSubTabChange}
-    />
-  ) : (
-    <PolicyDesktopView {...shared} />
+  const handleResetAuto = async (groupName: string) => {
+    if (autoBusy) return;
+    setAutoBusy(groupName);
+    try {
+      await resetSurgeGroupAuto(groupName);
+      await loadPolicies();
+    } finally {
+      setAutoBusy(null);
+    }
+  };
+
+  const handleRunDelayTest = async (groupName?: string) => {
+    await onRunDelayTest(groupName);
+    await loadPolicies();
+  };
+
+  if (compact) {
+    return (
+      <div className="flex w-full flex-col gap-3 px-4 py-2.5">
+        <MobileGlassHeader
+          title={tr("分流策略")}
+          right={
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent("homelab:open-search"))}
+              aria-label={tr("全局搜索")}
+              className="u5-glass-btn"
+            >
+              <Search size={17} strokeWidth={1.9} />
+            </button>
+          }
+        />
+        <OutlineSeg
+          ariaLabel={tr("代理页面切换")}
+          value="policy"
+          onChange={onSubTabChange}
+          options={[
+            { id: "overview", label: tr("流向") },
+            { id: "policy", label: tr("策略与节点") },
+            { id: "flows", label: tr("实时连接") },
+          ]}
+        />
+
+        <div className="flex items-center gap-2">
+          <SafeModePicker mode={snap.mihomo.mode} compact onConfirmMode={(next) => void onChangeMode(next)} />
+          <div className="u5-search u5-search-raised min-w-0 flex-1">
+            <Search size={13} className="shrink-0 text-[var(--u5-ink-3)]" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={tr("搜索策略组或节点")}
+              aria-label={tr("搜索策略组或节点")}
+            />
+          </div>
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() => void handleRunDelayTest()}
+            className="u5-btn u5-btn-secondary shrink-0"
+          >
+            <Zap size={13} className={busyAction?.startsWith("delay") ? "animate-pulse text-[var(--u5-blue)]" : ""} />
+            <span>{tr("测延迟")}</span>
+          </button>
+        </div>
+
+        <CapsuleSeg<PolicySubView>
+          className="w-full [&>button]:flex-1"
+          value={subView}
+          onChange={setSubView}
+          options={[
+            { id: "groups", label: tr("策略组 ({0})", groups.length) },
+            { id: "rules", label: tr("规则与诊断 ({0})", data?.rules.length ?? 0) },
+          ]}
+        />
+
+        {subView === "groups" ? (
+          <section className="u5-m-card divide-y divide-[var(--u5-hairline)] overflow-hidden">
+            {filteredGroups.map((g) => {
+              const isOpen = Boolean(openGroups[g.name]);
+              return (
+                <div key={g.name} className="flex flex-col">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenGroups((prev) => ({ ...prev, [g.name]: !prev[g.name] }))}
+                    className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left active:bg-[var(--u5-hover)]"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <PolicyGroupIcon name={g.name} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+                            {cleanPolicyGroupName(g.name)}
+                          </span>
+                          <span className={`u5-badge text-[10px] ${KIND_BADGE_STYLE[g.kind]}`}>{g.typeLabel}</span>
+                        </div>
+                        <div className="u5-mono mt-0.5 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                          {cleanPolicyGroupName(g.resolvedLeaf || g.selected)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <NodeLatencyBadge
+                        name={g.resolvedLeaf || g.selected}
+                        latencyMs={g.latencyMs}
+                        tested={g.tested}
+                        error={g.error}
+                      />
+                      <ChevronRight
+                        size={14}
+                        className={`text-[var(--u5-ink-3)] transition-transform ${isOpen ? "rotate-90 text-[var(--u5-blue)]" : ""}`}
+                      />
+                    </div>
+                  </button>
+                  {isOpen && (
+                    <div className="flex flex-col gap-3 border-t border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/35 px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-2 text-[length:var(--u5-fs-xs)]">
+                        <span className="u5-mono truncate text-[var(--u5-ink-2)]">
+                          {g.chain.map(cleanPolicyGroupName).join(" → ")}
+                        </span>
+                        {isAutoGroup(g.kind) && (
+                          <button
+                            type="button"
+                            disabled={autoBusy === g.name}
+                            onClick={() => void handleResetAuto(g.name)}
+                            className="u5-btn u5-btn-secondary shrink-0 !h-7 !px-2 !text-[11px]"
+                          >
+                            {tr("恢复自动")}
+                          </button>
+                        )}
+                      </div>
+                      <SurgeNodeGrid
+                        group={g}
+                        colsClass="grid-cols-1"
+                        switching={switchingGroup === g.name}
+                        avoidBusy={avoidBusy}
+                        onPickOption={(gn, on) => void handlePickOption(gn, on)}
+                        onToggleAvoid={(pn, av) => void handleToggleAvoid(pn, av)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        ) : (
+          <SurgeRulesAndExplainView data={data} snap={snap} compact onInspectFlows={onInspectFlows} />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* Left rail: Surge policy groups grouped by authentic Surge type */}
+      <aside className="flex w-[328px] shrink-0 flex-col border-r border-[var(--u5-hairline)] bg-[var(--u5-surface)]">
+        <div className="flex flex-col gap-2.5 border-b border-[var(--u5-hairline)] p-4">
+          <CapsuleSeg<PolicySubView>
+            className="w-full [&>button]:flex-1"
+            value={subView}
+            onChange={setSubView}
+            options={[
+              { id: "groups", label: tr("策略组 ({0})", groups.length) },
+              { id: "rules", label: tr("规则与诊断") },
+            ]}
+          />
+
+          <SafeModePicker mode={snap.mihomo.mode} onConfirmMode={(next) => void onChangeMode(next)} />
+
+          <div className="flex items-center gap-2">
+            <div className="u5-search min-w-0 flex-1">
+              <Search size={13} className="shrink-0 text-[var(--u5-ink-3)]" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={tr("搜索策略组或节点")}
+                aria-label={tr("搜索策略组或节点")}
+              />
+            </div>
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleRunDelayTest()}
+              className="u5-btn u5-btn-secondary shrink-0"
+              title={tr("调用 Surge 测量全部节点真实延迟")}
+            >
+              <Zap size={13} className={busyAction?.startsWith("delay") ? "animate-pulse text-[var(--u5-blue)]" : ""} />
+              <span>{busyAction === "delay" ? tr("测速中...") : tr("全量测延迟")}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+            <span className="u5-mono">{data?.version || snap.mihomo.version}</span>
+            <span className="u5-mono">
+              {tr("上次测速：{0}", fmtRelativeTime(data?.lastTestAt ?? 0))}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-2.5 py-2.5">
+          {SECTION_META.map((sec) => {
+            const secGroups = filteredGroups.filter((g) => sec.kinds.includes(g.kind));
+            if (secGroups.length === 0) return null;
+            return (
+              <div key={sec.id} className="mb-3.5 last:mb-0">
+                <div className="mb-1.5 flex items-center justify-between px-2 text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink-3)]">
+                  <span>
+                    {sec.title} ({secGroups.length})
+                  </span>
+                  <span>{tr("延迟")}</span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {secGroups.map((g) => {
+                    const isSelected = subView === "groups" && activeGroup?.name === g.name;
+                    return (
+                      <button
+                        key={g.name}
+                        type="button"
+                        onClick={() => {
+                          setSelectedName(g.name);
+                          setSubView("groups");
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-[var(--u5-r-sm)] px-2.5 py-2 text-left transition ${
+                          isSelected
+                            ? "bg-[var(--u5-selected)] text-[var(--u5-blue)]"
+                            : "text-[var(--u5-ink)] hover:bg-[var(--u5-hover)]"
+                        }`}
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          <PolicyGroupIcon name={g.name} active={isSelected} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[length:var(--u5-fs-sm)] font-semibold">
+                                {cleanPolicyGroupName(g.name)}
+                              </span>
+                              {g.avoided && g.avoided.length > 0 && (
+                                <span className="u5-badge bg-[var(--u5-warn-soft)] px-1 py-0 text-[10px] text-[var(--u5-warn)]">
+                                  {tr("避{0}", g.avoided.length)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                              {cleanPolicyGroupName(g.resolvedLeaf || g.selected)}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="shrink-0">
+                          <NodeLatencyBadge
+                            name={g.resolvedLeaf || g.selected}
+                            latencyMs={g.latencyMs}
+                            tested={g.tested}
+                            error={g.error}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+          {filteredGroups.length === 0 && (
+            <div className="py-10 text-center text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+              {tr("未找到匹配的策略组")}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Right main pane */}
+      <main className="flex min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5 lg:px-8">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--u5-hairline)] pb-4">
+          {subView === "groups" && activeGroup ? (
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <PolicyGroupIcon name={activeGroup.name} active />
+                <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">
+                  {cleanPolicyGroupName(activeGroup.name)}
+                </span>
+                <span className={`u5-badge ${KIND_BADGE_STYLE[activeGroup.kind]}`}>
+                  {activeGroup.typeLabel}
+                </span>
+                <span className="u5-badge u5-mono bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
+                  {tr("{0}/{1} 可用", activeGroup.availableCount, activeGroup.totalCount)}
+                </span>
+                <NodeLatencyBadge
+                  name={activeGroup.resolvedLeaf || activeGroup.selected}
+                  latencyMs={activeGroup.latencyMs}
+                  tcpMs={activeGroup.tcpMs}
+                  tested={activeGroup.tested}
+                  error={activeGroup.error}
+                  showTcp
+                />
+              </div>
+              <div className="u5-mono flex flex-wrap items-center gap-1.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
+                <span>{tr("当前链路：")}</span>
+                <span className={isDirectTarget(activeGroup.resolvedLeaf) ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink)]"}>
+                  {switchingGroup === activeGroup.name
+                    ? tr("正在切换...")
+                    : activeGroup.chain.map(cleanPolicyGroupName).join(" → ") || cleanPolicyGroupName(activeGroup.selected)}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1">
+              <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">
+                {tr("Surge 分流规则与命中诊断")}
+              </span>
+              <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+                {tr("{0} · {1} 条生效规则 · 累计命中 {2} 次", data?.version || snap.mihomo.version, data?.rules.length ?? 0, fmtCount(data?.totalRuleHits ?? 0))}
+              </span>
+            </div>
+          )}
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {subView === "groups" && activeGroup && isAutoGroup(activeGroup.kind) && (
+              <button
+                type="button"
+                disabled={autoBusy === activeGroup.name}
+                onClick={() => void handleResetAuto(activeGroup.name)}
+                title={tr("清除手动覆盖，交回 Surge 自动优选")}
+                className="u5-btn u5-btn-secondary"
+              >
+                <ChevronDown size={13} className="rotate-180" />
+                <span>{autoBusy === activeGroup.name ? tr("恢复中...") : tr("恢复自动")}</span>
+              </button>
+            )}
+            {subView === "groups" && activeGroup && (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleRunDelayTest(activeGroup.name)}
+                className="u5-btn u5-btn-secondary"
+              >
+                <Zap
+                  size={13}
+                  className={busyAction === `delay:${activeGroup.name}` ? "animate-pulse text-[var(--u5-blue)]" : ""}
+                />
+                <span>{busyAction === `delay:${activeGroup.name}` ? tr("测速中...") : tr("本组测延迟")}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void onRunUpdateRules()}
+              title={tr("更新 Surge 外部规则与策略资源")}
+              className="u5-btn u5-btn-secondary"
+            >
+              <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin text-[var(--u5-blue)]" : ""} />
+              <span>{tr("更新外部资源")}</span>
+            </button>
+          </div>
+        </div>
+
+        {subView === "groups" && activeGroup ? (
+          <>
+            <section className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="u5-sec-title">
+                  {tr("候选节点 ({0})", activeGroup.options.length)}
+                </span>
+                {isAutoGroup(activeGroup.kind) && (
+                  <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                    {tr("点击卡片可临时指定节点，悬停可标记「避开」让自动优选跳过该节点")}
+                  </span>
+                )}
+              </div>
+              <SurgeNodeGrid
+                group={activeGroup}
+                colsClass="grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
+                switching={switchingGroup === activeGroup.name}
+                avoidBusy={avoidBusy}
+                onPickOption={(gn, on) => void handlePickOption(gn, on)}
+                onToggleAvoid={(pn, av) => void handleToggleAvoid(pn, av)}
+              />
+            </section>
+
+            {/* Compact Surge live group summary bar */}
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--u5-r-panel)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-4 py-3">
+              <div className="flex flex-wrap items-center gap-3 text-[length:var(--u5-fs-sm)]">
+                <span className="font-medium text-[var(--u5-ink)]">
+                  {tr("当前经过此策略组的活跃连接：")}
+                  <span className="u5-mono ml-1 font-semibold text-[var(--u5-blue)]">{activeFlowCount}</span>
+                </span>
+                {activeGroup.avoided && activeGroup.avoided.length > 0 && (
+                  <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-warn)]">
+                    {tr("已临时避开：{0}", activeGroup.avoided.map(cleanPolicyGroupName).join("、"))}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSubView("rules")}
+                  className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink-2)] hover:text-[var(--u5-ink)]"
+                >
+                  {tr("规则诊断 →")}
+                </button>
+                {onInspectFlows && (
+                  <button
+                    type="button"
+                    onClick={() => onInspectFlows(activeGroup.resolvedLeaf || activeGroup.name)}
+                    className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline"
+                  >
+                    {tr("查看实时连接 →")}
+                  </button>
+                )}
+              </div>
+            </section>
+          </>
+        ) : (
+          <SurgeRulesAndExplainView data={data} snap={snap} compact={false} onInspectFlows={onInspectFlows} />
+        )}
+      </main>
+    </div>
   );
 }

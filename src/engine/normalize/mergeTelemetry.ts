@@ -344,6 +344,9 @@ export function mergeLiveTelemetry(
 
     const prevFlow = prevFlowById.get(f.id);
     const prevBytes = prevBytesById?.get(f.id);
+    const directRate = finiteNum(f.rateMbps);
+    const directDownRate = finiteNum(f.downRateMbps);
+    const directUpRate = finiteNum(f.upRateMbps);
     let rateMbps = 0;
     if (currBytes !== undefined) {
       nextBytesById.set(f.id, currBytes);
@@ -351,10 +354,15 @@ export function mergeLiveTelemetry(
         if (sameFlowsSample) {
           rateMbps = prevFlow.rateMbps;
         } else if (flowElapsedSec > 0 && prevBytes !== undefined && currBytes >= prevBytes) {
-          rateMbps = Number((((currBytes - prevBytes) * 8) / (flowElapsedSec * 1_000_000)).toFixed(2));
+          rateMbps = Number((((currBytes - prevBytes) * 8) / (flowElapsedSec * 1_000_000)).toFixed(4));
         }
       }
     }
+    if (directRate !== undefined && directRate >= 0) {
+      rateMbps = Number(directRate.toFixed(4));
+    }
+    const downRateMbps = directDownRate !== undefined && directDownRate >= 0 ? Number(directDownRate.toFixed(4)) : undefined;
+    const upRateMbps = directUpRate !== undefined && directUpRate >= 0 ? Number(directUpRate.toFixed(4)) : undefined;
 
     const nextFlow: LiveFlow = {
       id: f.id,
@@ -372,6 +380,8 @@ export function mergeLiveTelemetry(
       action: egress === "REJECT" ? "block" : f.isProxy ? "proxy" : "allow",
       egress,
       rateMbps,
+      downRateMbps,
+      upRateMbps,
       totalMb,
     };
     nextFlowsRaw.push(nextFlow);
@@ -414,7 +424,7 @@ export function mergeLiveTelemetry(
       id: rp.name,
       name: rp.name,
       behavior: rp.behavior === "ipcidr" || rp.behavior === "classical" ? rp.behavior : "domain",
-      target: "Nikki",
+      target: "Surge",
       ruleCount: ruleCount !== undefined ? ruleCount : 0,
       hits: 0,
       trafficGb: 0,
@@ -445,7 +455,7 @@ export function mergeLiveTelemetry(
         proxyRatePending: mihomoRaw.proxyRatePending,
         memorySource: typeof mihomoRaw.memorySource === "string" ? mihomoRaw.memorySource : undefined,
         mode: mMode,
-        tunStack: "Nikki / tproxy",
+        tunStack: "Surge VIF",
         memoryMb: finiteNum(mihomoRaw.memoryMb),
         activeConnections: finiteNum(mihomoRaw.connections),
         proxyTrafficGb: finiteNum(mihomoRaw.proxyTrafficGb),
@@ -455,7 +465,7 @@ export function mergeLiveTelemetry(
       }
     : {
         online: false,
-        version: tr("未启动 (Nikki 已停止)"),
+        version: tr("未启动 (Surge 已停止)"),
         path: base.mihomo.path.length === 0 ? base.mihomo.path : [],
         proxyRates: base.mihomo.proxyRates.length === 0 ? base.mihomo.proxyRates : [],
         rates: mergeRates(base.mihomo.rates, mihomoRaw?.rates),
@@ -497,7 +507,7 @@ export function mergeLiveTelemetry(
       id: s.id,
       name: trServer(s.name),
       pkg: s.id,
-      version: "OpenWrt",
+      version: "macOS / Surge",
       category: s.id === "nikki" ? "Proxy" : s.id === "tailscale" ? "VPN" : s.id === "dockerd" ? "Storage" : "Routing",
       summary: s.running ? tr("宿主机实时运行中") : s.enabled ? tr("已开机自启，当前停止") : tr("已关闭"),
       enabled: Boolean(s.enabled),

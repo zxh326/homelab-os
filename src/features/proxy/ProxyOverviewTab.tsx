@@ -1,17 +1,8 @@
 import { tr } from "../../i18n/index.ts";
 import { DeviceIcon } from "../../components/DeviceIcon";
+import { AppBrandIcon } from "../../components/v5/AppBrandIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconSearch as Search } from "../../components/v5/KubaiIcons";
-import KubaiBot from "kubai-icons-react/duotone/icons/bot";
-import KubaiCloud from "kubai-icons-react/duotone/icons/cloud";
-import KubaiFilm from "kubai-icons-react/duotone/icons/film";
-import KubaiGamepad from "kubai-icons-react/duotone/icons/gamepad";
-import KubaiHome from "kubai-icons-react/duotone/icons/home";
-import KubaiLaptop from "kubai-icons-react/duotone/icons/laptop";
-import KubaiLayers from "kubai-icons-react/duotone/icons/layers";
-import KubaiMessageCircle from "kubai-icons-react/duotone/icons/message-circle";
-import KubaiServer from "kubai-icons-react/duotone/icons/server";
-import KubaiTerminal from "kubai-icons-react/duotone/icons/terminal";
 import type { MihomoMode, NetworkSnapshot } from "../../types/network";
 import {
   fetchLiveTrafficAnalytics,
@@ -33,50 +24,18 @@ import {
 } from "../../components/v5/UniFiPrimitives";
 import {
   computeProtocolBreakdown,
-  coreNodesForOverview,
   formatChartStartClock,
   formatPeakMbpsLabel,
-  proxyOptionPriority,
   windowTotals,
   type ProxySubTab,
 } from "./ProxyHelpers";
-import { latencyTextClass } from "../../lib/signalTone";
 import { TargetLabel } from "./ProxyFlowsTab";
 
 type AnalyticsWin = Extract<TrafficAnalyticsWindow, "24h" | "7d" | "30d" | "90d">;
 type RankTab = "domains" | "rules" | "proxies" | "clients";
 
 function ProxyCategoryIcon({ id, label }: { id: string; label: string }) {
-  const hay = `${id} ${label}`.toLowerCase();
-  const monoColor = "var(--u5-ink-2)";
-  if (hay.includes("ai") || hay.includes("llm") || hay.includes("gpt") || hay.includes("claude")) {
-    return <KubaiBot size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("apple") || hay.includes("icloud")) {
-    return <KubaiLaptop size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("云") || hay.includes("办公") || hay.includes("cloud") || hay.includes("microsoft")) {
-    return <KubaiCloud size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("自建") || hay.includes("内网") || hay.includes("nas") || hay.includes("server") || hay.includes("homelab")) {
-    return <KubaiServer size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("社交") || hay.includes("通讯") || hay.includes("social") || hay.includes("chat") || hay.includes("im")) {
-    return <KubaiMessageCircle size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("家居") || hay.includes("iot") || hay.includes("米家")) {
-    return <KubaiHome size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("视频") || hay.includes("流媒体") || hay.includes("media") || hay.includes("video")) {
-    return <KubaiFilm size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("游戏") || hay.includes("game") || hay.includes("steam")) {
-    return <KubaiGamepad size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  if (hay.includes("开发") || hay.includes("代码") || hay.includes("github") || hay.includes("dev")) {
-    return <KubaiTerminal size={17} color={monoColor} trigger="parent" className="shrink-0" />;
-  }
-  return <KubaiLayers size={17} color={monoColor} trigger="parent" className="shrink-0" />;
+  return <AppBrandIcon id={id} label={label} size={17} />;
 }
 
 function ProxyOverviewRail({
@@ -87,15 +46,12 @@ function ProxyOverviewRail({
   proxyTotal,
   directTotal,
   proxySharePct,
-  busyAction,
-  coreNodesList,
   protocolBreakdown,
   appCategories,
   analyticsLoaded,
   reportFailed,
   onSubTabChange,
   onChangeMode,
-  onRunDelayTest,
 }: {
   snap: NetworkSnapshot;
   analyticsWin: AnalyticsWin;
@@ -104,15 +60,12 @@ function ProxyOverviewRail({
   proxyTotal: string;
   directTotal: string;
   proxySharePct: number | null;
-  busyAction: string | null;
-  coreNodesList: NetworkSnapshot["usNodes"];
   protocolBreakdown: ReturnType<typeof computeProtocolBreakdown>;
   appCategories: Array<{ id: string; label: string; gb: number }>;
   analyticsLoaded: boolean;
   reportFailed: boolean;
   onSubTabChange: (tab: ProxySubTab) => void;
   onChangeMode: (mode: MihomoMode) => Promise<void>;
-  onRunDelayTest: () => Promise<void>;
 }) {
   return (
     <aside className="u5-sticky-rail u5-pane-scroll flex min-h-0 flex-col justify-start gap-3 border-r border-[var(--u5-hairline)] bg-[var(--u5-canvas)] px-4 py-4">
@@ -191,49 +144,6 @@ function ProxyOverviewRail({
             </span>
             <span className="u5-mono font-semibold text-[var(--u5-ok)]">{directTotal}</span>
           </div>
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-1 border-t border-[var(--u5-hairline)] pt-3">
-        <div className="flex items-center justify-between">
-          <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("核心节点延迟")}</span>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunDelayTest()}
-            className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline disabled:opacity-50"
-          >
-            {busyAction === "delay" ? tr("测延迟中...") : tr("重测延迟")}
-          </button>
-        </div>
-        <div className="flex flex-col">
-          {coreNodesList.map((n) => {
-            const isSelf = proxyOptionPriority(n.name) === 0;
-            return (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => onSubTabChange("policy")}
-                className="-mx-2 flex items-center justify-between gap-2 rounded-[var(--u5-r-xs)] px-2 py-1 text-left text-[length:var(--u5-fs-sm)] transition hover:bg-[var(--u5-hover)]"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  {isSelf && (
-                    <span className="u5-badge bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]">
-                      {tr("自建")}
-                    </span>
-                  )}
-                  <span className="[overflow-wrap:anywhere] font-medium text-[var(--u5-ink)]">{n.name}</span>
-                </span>
-                <span
-                  className={`u5-mono shrink-0 text-[length:var(--u5-fs-sm)] font-medium ${
-                    n.status === "tripped" ? "text-[var(--u5-bad)]" : latencyTextClass(n.latencyMs)
-                  }`}
-                >
-                  {typeof n.latencyMs === "number" && n.latencyMs > 0 ? `${Math.round(n.latencyMs)} ms` : "—"}
-                </span>
-              </button>
-            );
-          })}
         </div>
       </section>
 
@@ -684,10 +594,8 @@ export function ProxyOverviewTab({
   snap,
   compact,
   totalRules,
-  busyAction,
   onSubTabChange,
   onChangeMode,
-  onRunDelayTest,
   onInspectFlows,
 }: ProxyOverviewTabProps) {
   const [analyticsWin, setAnalyticsWin] = useState<AnalyticsWin>("24h");
@@ -725,7 +633,6 @@ export function ProxyOverviewTab({
   const protocolBreakdown = useMemo(() => computeProtocolBreakdown(snap.flows), [snap.flows]);
   const proxyDownSeries = useMemo(() => snap.mihomo.proxyRates.map((r) => (r.down * 8) / 1e6), [snap.mihomo.proxyRates]);
   const proxyUpSeries = useMemo(() => snap.mihomo.proxyRates.map((r) => (r.up * 8) / 1e6), [snap.mihomo.proxyRates]);
-  const coreNodesList = useMemo(() => coreNodesForOverview(snap.usNodes), [snap.usNodes]);
   const liveSpanLabel = rateSpanLabel(snap.mihomo.proxyRates) || tr("近 40 分钟");
   const chartStartClock = useMemo(
     () => formatChartStartClock(snap.mihomo.proxyRates, snap.sampledAt),
@@ -773,11 +680,14 @@ export function ProxyOverviewTab({
 
   const appCategories =
     analytics?.appInsights?.categories && analytics.appInsights.categories.length > 0
-      ? analytics.appInsights.categories.slice(0, 6).map((c) => ({
-          id: c.id,
-          label: c.label,
-          gb: c.total / 1073741824,
-        }))
+      ? analytics.appInsights.categories
+          .filter((c) => (c.total || 0) > 0)
+          .slice(0, 10)
+          .map((c) => ({
+            id: c.id,
+            label: c.label,
+            gb: c.total / 1073741824,
+          }))
       : [];
 
   if (compact) {
@@ -831,15 +741,12 @@ export function ProxyOverviewTab({
         proxyTotal={proxyTotal}
         directTotal={directTotal}
         proxySharePct={proxySharePct}
-        busyAction={busyAction}
-        coreNodesList={coreNodesList}
         protocolBreakdown={protocolBreakdown}
         appCategories={appCategories}
         analyticsLoaded={Boolean(analytics)}
         reportFailed={reportState.failed}
         onSubTabChange={onSubTabChange}
         onChangeMode={onChangeMode}
-        onRunDelayTest={onRunDelayTest}
       />
 
       <main className="u5-pane-scroll flex min-h-0 min-w-0 flex-col gap-6 bg-[var(--u5-canvas)] px-4 py-6 lg:px-8">

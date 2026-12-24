@@ -124,9 +124,16 @@ export function AutopilotCard({ variant = "default" }: { variant?: "default" | "
 
   if (!data) return null;
 
-  const budgetPct = data.totalCapMb > 0 ? Math.min(100, (data.totalMonthlyMb / data.totalCapMb) * 100) : 0;
-  const probeSummaryTitle = tr("本月探测 {0} MB / {1} GB ({2}%)，存活 {3}，热测 {4}", data.totalMonthlyMb.toFixed(1), (data.totalCapMb / 1024).toFixed(1), budgetPct.toFixed(1), fmtAgo(data.lastLivenessAt), fmtAgo(data.lastWarmAt));
-  const healthyHosts = data.hosts.filter((h) => !h.unknownLeaf && h.reachable && (h.coreEligible || h.bulkEligible)).length;
+  const hosts = Array.isArray(data.hosts) ? data.hosts : [];
+  const lanes = Array.isArray(data.lanes) ? data.lanes : [];
+  const events = Array.isArray(data.events) ? data.events : [];
+  if (hosts.length === 0 && lanes.length === 0) return null;
+
+  const totalMonthlyMb = Number.isFinite(data.totalMonthlyMb) ? data.totalMonthlyMb : 0;
+  const totalCapMb = Number.isFinite(data.totalCapMb) ? data.totalCapMb : 0;
+  const budgetPct = totalCapMb > 0 ? Math.min(100, (totalMonthlyMb / totalCapMb) * 100) : 0;
+  const probeSummaryTitle = tr("本月探测 {0} MB / {1} GB ({2}%)，存活 {3}，热测 {4}", totalMonthlyMb.toFixed(1), (totalCapMb / 1024).toFixed(1), budgetPct.toFixed(1), fmtAgo(data.lastLivenessAt), fmtAgo(data.lastWarmAt));
+  const healthyHosts = hosts.filter((h) => !h.unknownLeaf && h.reachable && (h.coreEligible || h.bulkEligible)).length;
   const modeSummary = data.frozen ? tr("已冻结") : data.mode === "active" ? tr("托管") : data.mode === "dry_run" ? tr("观测") : tr("暂停");
   const shieldCls = data.frozen
     ? "shrink-0 text-[var(--u5-warn)]"
@@ -161,7 +168,7 @@ export function AutopilotCard({ variant = "default" }: { variant?: "default" | "
               <ShieldCheck size={15} className={shieldCls} />
               <span className="truncate text-[length:var(--u5-fs-base)] font-semibold leading-none text-[var(--u5-ink)]">{tr("智能选路")}</span>
               <span className="shrink-0 u5-mono text-[length:var(--u5-fs-sm)] leading-none text-[var(--u5-ink-3)]">
-                {fmtBytes(data.totalMonthlyMb * 1024 * 1024)}
+                {fmtBytes(totalMonthlyMb * 1024 * 1024)}
               </span>
             </div>
             <button
@@ -191,10 +198,10 @@ export function AutopilotCard({ variant = "default" }: { variant?: "default" | "
             <span className="shrink-0 whitespace-nowrap text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tr("智能选路")}</span>
             <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{modeSummary}</span>
             <span className="hidden shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)] sm:inline">
-              {tr("{0}/{1} 线路", healthyHosts, data.hosts.length)}
+              {tr("{0}/{1} 线路", healthyHosts, hosts.length)}
             </span>
             <span className="shrink-0 whitespace-nowrap u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-              {fmtBytes(data.totalMonthlyMb * 1024 * 1024)}
+              {fmtBytes(totalMonthlyMb * 1024 * 1024)}
             </span>
             <ChevronDown
               size={14}
@@ -239,15 +246,15 @@ export function AutopilotCard({ variant = "default" }: { variant?: "default" | "
       {expanded && (
         <>
           <AutopilotLanesGrid
-            lanes={data.lanes}
+            lanes={lanes}
             mode={data.mode}
             variant={variant}
             busy={busy}
             onToggleLock={toggleLock}
           />
-          <AutopilotHostsGrid hosts={data.hosts} variant={variant} />
+          <AutopilotHostsGrid hosts={hosts} variant={variant} />
           <AutopilotDecisionLog
-            events={data.events}
+            events={events}
             variant={variant}
             showLogs={showLogs}
             onToggleLogs={() => setShowLogs((v) => !v)}

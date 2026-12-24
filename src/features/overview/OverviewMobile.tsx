@@ -1,11 +1,11 @@
 import { tr } from "../../i18n/index.ts";
 import {
   IconChevronRight as ChevronRight,
+  IconEye as Eye,
+  IconEyeOff as EyeOff,
   IconTimeMachine as TimeMachine,
-  IconContainer as Container,
   IconCpu as Cpu,
   IconSpeed as Speed,
-  IconHardDrive as HardDrive,
   IconLaptop as Laptop,
   IconSearch as Search,
   IconTopology as Topology,
@@ -22,7 +22,7 @@ import {
   fmtMbps,
   fmtUptimeZh,
 } from "../../components/v5/UniFiPrimitives";
-import { FreshnessBadge, IspHealthBar, type OverviewChartSeries } from "./OverviewWanSection";
+import { FreshnessBadge, IspHealthBar, useWanIpHidden, type OverviewChartSeries } from "./OverviewWanSection";
 import { MobileActiveClientsSection, type SignalDot } from "./OverviewClientsSection";
 
 export interface OverviewMobileProps {
@@ -31,13 +31,10 @@ export interface OverviewMobileProps {
   onlineCount: number;
   activeTiles: ClientDevice[];
   upPorts: number;
-  runningDocker: number;
   chartSeries: OverviewChartSeries;
   total24hGb: number;
   proxySharePct: number;
   signalDots: SignalDot[];
-  nvmeDrive: NetworkSnapshot["storage"][number] | undefined;
-  sataDrive: NetworkSnapshot["storage"][number] | undefined;
   usLatency: number | undefined;
   weakWifiCount: number;
   clientVolume: (c: ClientDevice) => number;
@@ -50,8 +47,6 @@ export interface OverviewMobileProps {
   onOpenRadio: () => void;
   onOpenProxy: () => void;
   onOpenSpeed: () => void;
-  onOpenDocker: () => void;
-  onOpenDrive: () => void;
   onOpenEvents: () => void;
 }
 
@@ -61,13 +56,10 @@ export function OverviewMobile({
   onlineCount,
   activeTiles,
   upPorts,
-  runningDocker,
   chartSeries,
   total24hGb,
   proxySharePct,
   signalDots,
-  nvmeDrive,
-  sataDrive,
   usLatency,
   weakWifiCount,
   clientVolume,
@@ -80,14 +72,13 @@ export function OverviewMobile({
   onOpenRadio,
   onOpenProxy,
   onOpenSpeed,
-  onOpenDocker,
-  onOpenDrive,
   onOpenEvents,
 }: OverviewMobileProps) {
+  const [wanIpHidden, toggleWanIpHidden] = useWanIpHidden();
   const shortcuts = [
     { id: "topo", label: tr("拓扑"), icon: Topology, onClick: onOpenTopology },
-    { id: "docker", label: tr("容器"), icon: Container, onClick: onOpenDocker },
-    { id: "drive", label: tr("存储"), icon: HardDrive, onClick: onOpenDrive },
+    { id: "speed", label: tr("测速"), icon: Speed, onClick: onOpenSpeed },
+    { id: "events", label: tr("时光机"), icon: TimeMachine, onClick: onOpenEvents },
   ] as const;
 
   const isStale = snap.freshness === "stale";
@@ -160,10 +151,6 @@ export function OverviewMobile({
             <Laptop size={14} className="text-[var(--u5-ink-3)]" />
             <span>{onlineCount}</span>
           </button>
-          <button type="button" onClick={onOpenDocker} className="inline-flex items-center gap-1 active:opacity-70" aria-label={tr("运行容器")}>
-            <Container size={14} className="text-[var(--u5-ink-3)]" />
-            <span>{runningDocker}</span>
-          </button>
         </div>
       </div>
 
@@ -197,7 +184,22 @@ export function OverviewMobile({
       <section className="u5-m-card flex flex-col gap-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">{tr("ISP 健康")}</span>
-          <span className="u5-mono shrink-0 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{snap.router.wanIp || "—"}</span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+              {snap.router.wanIp ? (wanIpHidden ? "•••.•••.•••.•••" : snap.router.wanIp) : "—"}
+            </span>
+            {snap.router.wanIp && (
+              <button
+                type="button"
+                onClick={toggleWanIpHidden}
+                aria-label={wanIpHidden ? tr("显示公网 IP") : tr("隐藏公网 IP")}
+                title={wanIpHidden ? tr("显示公网 IP") : tr("隐藏公网 IP")}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--u5-r-xs)] text-[var(--u5-ink-3)] active:bg-[var(--u5-hover)]"
+              >
+                {wanIpHidden ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
+            )}
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -234,7 +236,7 @@ export function OverviewMobile({
             </span>
           </div>
           <button type="button" onClick={onOpenFloorplan} className="text-[length:var(--u5-fs-base)] font-medium text-[var(--u5-blue)]">
-            {tr("户型图")}
+            {tr("射频分析")}
           </button>
         </div>
 
@@ -294,16 +296,12 @@ export function OverviewMobile({
             <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
           </span>
         </button>
-        <button type="button" onClick={onOpenDrive} className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-left active:bg-[var(--u5-hover)]">
-          <span className="text-[var(--u5-ink)]">{tr("存储与运行时间")}</span>
-          <span className="u5-mono inline-flex items-center gap-1.5 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
-            <span>
-              {nvmeDrive?.tempC ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}
-              {sataDrive?.state === "standby" ? tr(" 休眠") : ""}  {fmtUptimeZh(snap.router.uptimeSec)}
-            </span>
-            <ChevronRight size={14} className="text-[var(--u5-ink-3)]" />
+        <div className="flex min-h-[48px] items-center justify-between px-4 py-2.5">
+          <span className="text-[var(--u5-ink)]">{tr("运行时间")}</span>
+          <span className="u5-mono text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
+            {fmtUptimeZh(snap.router.uptimeSec)}
           </span>
-        </button>
+        </div>
       </section>
     </div>
   );

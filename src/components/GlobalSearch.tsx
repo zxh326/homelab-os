@@ -15,18 +15,15 @@ import { createPortal } from "react-dom";
 import {
   IconArrowUpRight,
   IconClock,
-  IconContainer,
   IconCpu,
   IconHome,
   IconSpeed,
   IconGlobe,
-  IconHardDrive,
   IconLaptop,
   IconNetwork,
   IconRadio,
   IconSearch,
   IconSettings,
-  IconShieldCheck,
   IconSliders,
   IconTimeMachine,
   IconTopology,
@@ -93,12 +90,7 @@ const PAGES: SearchItem[] = [
   page("domains", tr("域名排行"), { module: "proxy", tab: "policy" }, tr("domains 域名 asn")),
   page("rules", tr("分流规则"), { module: "proxy", tab: "policy" }, tr("rules 规则 rule provider")),
   page("flows", tr("实时连接"), { module: "proxy", tab: "flows" }, tr("flows 流表 连接 dns")),
-  page("policy", tr("安全与策略"), { module: "policy", tab: "zones" }, tr("policy 防火墙 限速 排期 管控")),
   page("speed", tr("网络测速"), { module: "speed" }, tr("speed 测速 内网 外网 代理")),
-  page("docker", tr("容器服务"), { module: "docker" }, tr("docker 容器")),
-  page("disks", tr("磁盘与存储"), { module: "drive", tab: "usage" }, tr("drive 硬盘 磁盘 存储")),
-  page("files", tr("文件浏览"), { module: "drive", tab: "files" }, tr("drive files 文件 共享")),
-  page("mounts", tr("挂载状态"), { module: "drive", tab: "usage" }, tr("drive mount 挂载")),
   page("settings-plugins", tr("系统设置与服务"), { module: "settings" }, tr("settings 设置 服务 重启 通知 webhook telegram 暴露 端口转发 upnp sqm")),
   page("settings-remote", tr("远程与 HTTPS"), { module: "settings", tab: "vpn" }, tr("settings 设置 远程 https tailscale")),
   page("settings-console", tr("外观与关于"), { module: "settings", tab: "system" }, tr("settings 设置 主题 外观 版本")),
@@ -120,10 +112,7 @@ const QUICK_MODULES: QuickModule[] = [
   { id: "page:timeline", label: tr("时光机"), icon: IconTimeMachine, target: { kind: "page", module: "timeline" } },
   { id: "page:proxy", label: tr("代理分流"), icon: IconGlobe, target: { kind: "page", module: "proxy", tab: "overview" } },
   { id: "page:proxies", label: tr("策略与节点"), icon: IconSliders, target: { kind: "page", module: "proxy", tab: "policy" } },
-  { id: "page:policy", label: tr("安全与策略"), icon: IconShieldCheck, target: { kind: "page", module: "policy", tab: "zones" } },
   { id: "page:speed", label: tr("网络测速"), icon: IconSpeed, target: { kind: "page", module: "speed" } },
-  { id: "page:docker", label: tr("容器服务"), icon: IconContainer, target: { kind: "page", module: "docker" } },
-  { id: "page:files", label: tr("共享存储"), icon: IconHardDrive, target: { kind: "page", module: "drive" } },
   { id: "page:settings-plugins", label: tr("系统设置"), icon: IconSettings, target: { kind: "page", module: "settings" } },
 ];
 
@@ -174,8 +163,6 @@ function buildSearchIndex(
   clients: NetworkSnapshot["clients"],
   ports: NetworkSnapshot["ports"],
   proxyGroups: NetworkSnapshot["proxyGroups"],
-  docker: NetworkSnapshot["docker"],
-  storage: NetworkSnapshot["storage"],
 ): SearchItem[] {
   const items: SearchItem[] = [...PAGES];
   const toHardware: SearchTarget = { kind: "page", module: "hardware", tab: "ports" };
@@ -212,32 +199,12 @@ function buildSearchIndex(
     if (proxyGroups.some((g) => g.name === node)) continue;
     items.push({ id: "node:" + node, label: node, group: tr("节点"), text: node.toLowerCase(), target: toProxies });
   }
-  for (const d of docker) {
-    items.push({
-      id: "docker:" + d.id,
-      label: d.name,
-      sub: d.image,
-      group: tr("容器"),
-      text: [d.name, d.image, d.stack].join(" ").toLowerCase(),
-      target: { kind: "page", module: "docker" },
-    });
-  }
-  for (const d of storage) {
-    items.push({
-      id: "disk:" + d.id,
-      label: d.name,
-      sub: d.mountPoint,
-      group: tr("磁盘"),
-      text: [d.name, d.model, d.mountPoint].join(" ").toLowerCase(),
-      target: { kind: "page", module: "drive", tab: "usage" },
-    });
-  }
   return items;
 }
 
 /** Everything searchable, built only from data already in memory. */
 export function searchIndex(snap: NetworkSnapshot): SearchItem[] {
-  return buildSearchIndex(snap.clients, snap.ports, snap.proxyGroups, snap.docker, snap.storage);
+  return buildSearchIndex(snap.clients, snap.ports, snap.proxyGroups);
 }
 
 export function searchItems(items: SearchItem[], query: string, limit = 40): SearchItem[] {
@@ -266,10 +233,6 @@ function groupIcon(group: string): React.ComponentType<UIIconProps> {
       return IconSliders;
     case tr("节点"):
       return IconGlobe;
-    case tr("容器"):
-      return IconContainer;
-    case tr("磁盘"):
-      return IconHardDrive;
     default:
       return IconHome;
   }
@@ -469,10 +432,10 @@ function SearchLayer({
   const hasQuery = deferred.trim().length > 0;
 
   // The index is built once per opening. Live rates never change what is found.
-  const { clients, ports, proxyGroups, docker, storage } = activeSnap;
+  const { clients, ports, proxyGroups } = activeSnap;
   const index = useMemo(
-    () => buildSearchIndex(clients, ports, proxyGroups, docker, storage),
-    [clients, ports, proxyGroups, docker, storage],
+    () => buildSearchIndex(clients, ports, proxyGroups),
+    [clients, ports, proxyGroups],
   );
   const results = useMemo(() => (hasQuery ? searchItems(index, deferred, 32) : []), [index, deferred, hasQuery]);
   const current = Math.min(active, Math.max(0, results.length - 1));

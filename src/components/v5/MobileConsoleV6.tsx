@@ -6,15 +6,11 @@ import {
   IconSpeed as Speed,
   IconBell as Bell,
   IconChevronRight as ChevronRight,
-  IconClock as Clock,
-  IconContainer as Box,
   IconCpu as Cpu,
-  IconHardDrive as HardDrive,
   IconTimeMachine as TimeMachine,
   IconRadio as Radio,
   IconSearch as Search,
   IconSettings as Settings,
-  IconShieldCheck as ShieldCheck,
   IconWifi as Wifi,
 } from "./KubaiIcons";
 import type { NetworkSnapshot } from "../../types/network";
@@ -27,11 +23,9 @@ function isAbortError(err: unknown): boolean {
 
 const selectConsoleSlice = (s: TelemetryState) => ({
   ports: s.snap.ports,
-  docker: s.snap.docker,
   tempC: s.snap.router.tempC,
   ispPeakMbps: s.snap.router.ispPeakMbps,
   clients: s.snap.clients,
-  storage: s.snap.storage,
   apNodes: s.snap.apNodes,
   systemEvents: s.snap.systemEvents,
 });
@@ -41,11 +35,7 @@ export type ConsoleDestination =
   | "floorplan"
   | "hardware"
   | "radio"
-  | "policy-device"
-  | "policy-zones"
   | "timeline"
-  | "docker"
-  | "drive"
   | "settings";
 
 interface MobileConsoleV6Props {
@@ -123,11 +113,9 @@ interface ConsoleListRow {
 export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsoleV6Props) {
   const storeSlice = useTelemetrySlice(selectConsoleSlice, shallowEqual);
   const ports = snap ? snap.ports : storeSlice.ports;
-  const docker = snap ? snap.docker : storeSlice.docker;
   const tempC = snap ? snap.router.tempC : storeSlice.tempC;
   const ispPeakMbps = snap ? snap.router.ispPeakMbps : storeSlice.ispPeakMbps;
   const clients = snap ? snap.clients : storeSlice.clients;
-  const storage = snap ? snap.storage : storeSlice.storage;
   const apNodes = snap ? snap.apNodes : storeSlice.apNodes;
   const systemEvents = snap ? snap.systemEvents : storeSlice.systemEvents;
   const resolvedUnreadAlarms =
@@ -135,15 +123,8 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     systemEvents.filter((e) => e.severity === "warning" || e.severity === "critical").length;
 
   const upPorts = ports.filter((p) => p.status !== "down").length;
-  const runningDocker = docker.filter((d) => d.status === "running").length;
   const tempStr = typeof tempC === "number" && tempC > 0 ? `${Math.round(tempC)}°C` : "";
   const wirelessCount = clients.filter((c) => c.online && c.band !== "wired").length;
-  const storageUsedPct = (() => {
-    const dataDrives = storage.filter((d) => !d.mountPoint || d.mountPoint !== "/");
-    const total = dataDrives.reduce((s, d) => s + (d.totalGb || 0), 0);
-    const used = dataDrives.reduce((s, d) => s + (d.usedGb || 0), 0);
-    return total > 0 ? `${Math.round((used / total) * 100)}%` : "";
-  })();
 
   const quickTiles: Array<{
     dest: ConsoleDestination;
@@ -182,41 +163,12 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     },
   ];
 
-  const securityRows: ConsoleListRow[] = [
-    {
-      dest: "policy-device",
-      title: tr("设备限速与排期"),
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Clock size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
-      dest: "policy-zones",
-      title: tr("安全域与防火墙"),
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <ShieldCheck size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-  ];
-
   const serviceRows: ConsoleListRow[] = [
     {
       dest: "timeline",
       title: tr("时光机"),
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <TimeMachine size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
-      dest: "docker",
-      title: tr("容器服务"),
-      value: docker.length > 0 ? `${runningDocker}/${docker.length}` : undefined,
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Box size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
-      dest: "drive",
-      title: tr("共享存储"),
-      value: storageUsedPct || undefined,
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <HardDrive size={17} strokeWidth={1.85} variant="line-duo" />,
     },
     {
       dest: "settings",
@@ -314,7 +266,6 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
         </section>
       </div>
 
-      {renderGroup(tr("安全与管控"), securityRows)}
       {renderGroup(tr("服务与系统"), serviceRows)}
     </div>
   );

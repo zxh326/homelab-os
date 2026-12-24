@@ -1,5 +1,5 @@
 import { tr } from "../i18n/index.ts";
-import { N150Chassis } from "./N150Chassis";
+import { MacMiniChassis } from "./MacMiniChassis";
 import type { DeviceKind, EthernetPort } from "../types/network";
 
 export type GlyphKind =
@@ -220,7 +220,7 @@ export function HardwareGlyph({
         );
 
       case "gateway":
-        return <N150Chassis size={{xs:27, sm:35, md:86, lg:132}[size]} ports={ports} />;
+        return <MacMiniChassis size={{xs:27, sm:35, md:86, lg:132}[size]} ports={ports} />;
 
       case "ap":
       case "router-ap":

@@ -24,8 +24,6 @@ interface OverviewV5Props {
   onOpenProxy: () => void;
   onOpenPolicy?: () => void;
   onOpenSpeed: () => void;
-  onOpenDocker: () => void;
-  onOpenDrive: () => void;
   onOpenEvents: () => void;
 }
 
@@ -49,8 +47,6 @@ const selectOverviewSlice = (s: TelemetryState) => ({
   ports: s.snap.ports,
   apNodes: s.snap.apNodes,
   clients: s.snap.clients,
-  docker: s.snap.docker,
-  storage: s.snap.storage,
   mihomo: s.snap.mihomo,
   wanRates: s.snap.wanRates,
   throughputHistory: s.snap.throughputHistory,
@@ -134,7 +130,6 @@ export function OverviewV5(props: OverviewV5Props) {
   const onlineClients = useMemo(() => snap.clients.filter((c) => c.online), [snap.clients]);
   const wifiClients = useMemo(() => onlineClients.filter((c) => c.band === "5g" || c.band === "2.4g" || c.band === "iot"), [onlineClients]);
   const upPorts = useMemo(() => snap.ports.filter((p) => p.status !== "down").length, [snap.ports]);
-  const runningDocker = useMemo(() => snap.docker.filter((d) => d.status === "running").length, [snap.docker]);
   const liveApps = useMemo(
     () =>
       (activeAppsOf(snap) ?? []).filter(
@@ -218,8 +213,6 @@ export function OverviewV5(props: OverviewV5Props) {
     [onlineClients, clientVolume],
   );
 
-  const nvmeDrive = snap.storage.find((d) => d.interface.includes("NVMe")) ?? snap.storage[0];
-  const sataDrive = snap.storage.find((d) => d.interface.includes("SATA")) ?? snap.storage[1];
   const usLatency = snap.usNodes[0]?.latencyMs;
   const measured = useMemo(
     () => bandClients.filter((c) => typeof c.signalDbm === "number" && c.signalDbm < 0),
@@ -234,8 +227,8 @@ export function OverviewV5(props: OverviewV5Props) {
   const bandWeakCount = measured.filter((c) => isWeakWifiRssi(c.signalDbm)).length;
 
   const shared = {
-    ...props, snap, pings, activeTiles, upPorts, runningDocker, chartSeries, total24hGb, proxySharePct,
-    signalDots, nvmeDrive, sataDrive, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
+    ...props, snap, pings, activeTiles, upPorts, chartSeries, total24hGb, proxySharePct,
+    signalDots, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
   };
   if (compact) return <OverviewMobile {...shared} onlineCount={onlineClients.length} />;
   return (

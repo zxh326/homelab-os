@@ -97,6 +97,7 @@ export async function sendLiveMihomoDelay(group?: string): Promise<DelayResult> 
     const res = await httpRaw("/api/v1/mihomo/delay", {
       method: "POST",
       body: group ? { group } : {},
+      timeoutMs: 30_000,
     });
     if (!res.ok) return "failed";
     const result = expectObject(await res.json(), tr("节点测速响应"));

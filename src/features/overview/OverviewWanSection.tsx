@@ -1,18 +1,11 @@
+import { useState } from "react";
 import { tr } from "../../i18n/index.ts";
-import {
-  IconCloud as Cloud,
-  IconCode as Code2,
-  IconGamepad as Gamepad2,
-  IconGlobe as Globe,
-  IconHome as Home,
-  IconMessages as MessagesSquare,
-  IconPlay as Play,
-  IconServer as Server,
-} from "../../components/v5/KubaiIcons";
+import { IconEye as Eye, IconEyeOff as EyeOff } from "../../components/v5/KubaiIcons";
 import type { NetworkSnapshot, SnapshotFreshness } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
-import { N150Chassis } from "../../components/N150Chassis";
+import { AppBrandIcon } from "../../components/v5/AppBrandIcon";
+import { MacMiniChassis } from "../../components/MacMiniChassis";
 import { CapsuleSeg, DualAreaChart, VendorLatencyGrid, fmtGb, fmtMbps, fmtUptimeZh } from "../../components/v5/UniFiPrimitives";
 
 export interface OverviewChartSeries {
@@ -27,6 +20,30 @@ export interface LiveAppItem {
   label: string;
   color: string;
   conns: number;
+}
+
+const WAN_IP_MASK_KEY = "hl-mask-wan-ip";
+
+export function useWanIpHidden(): [boolean, () => void] {
+  const [hidden, setHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(WAN_IP_MASK_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () => {
+    setHidden((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(WAN_IP_MASK_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  return [hidden, toggle];
 }
 
 export function FreshnessBadge({ freshness }: { freshness: SnapshotFreshness }) {
@@ -53,30 +70,7 @@ export function FreshnessBadge({ freshness }: { freshness: SnapshotFreshness }) 
 }
 
 export function SmartCategoryIcon({ id, label }: { id: string; label: string }) {
-  const hay = `${id} ${label}`.toLowerCase();
-  const cls = "shrink-0 text-[var(--u5-ink-2)]";
-  if (hay.includes("ai") || hay.includes("llm") || hay.includes("gpt") || hay.includes("claude")) {
-    return <MessagesSquare size={13} className={cls} />;
-  }
-  if (hay.includes("云") || hay.includes("办公") || hay.includes("cloud") || hay.includes("apple") || hay.includes("microsoft")) {
-    return <Cloud size={13} className={cls} />;
-  }
-  if (hay.includes("家居") || hay.includes("iot") || hay.includes("home") || hay.includes("米家")) {
-    return <Home size={13} className={cls} />;
-  }
-  if (hay.includes("自建") || hay.includes("内网") || hay.includes("nas") || hay.includes("server") || hay.includes("lan")) {
-    return <Server size={13} className={cls} />;
-  }
-  if (hay.includes("视频") || hay.includes("流媒体") || hay.includes("media") || hay.includes("video") || hay.includes("youtube")) {
-    return <Play size={13} className={cls} />;
-  }
-  if (hay.includes("游戏") || hay.includes("game") || hay.includes("steam")) {
-    return <Gamepad2 size={13} className={cls} />;
-  }
-  if (hay.includes("开发") || hay.includes("代码") || hay.includes("github") || hay.includes("dev")) {
-    return <Code2 size={13} className={cls} />;
-  }
-  return <Globe size={13} className={cls} />;
+  return <AppBrandIcon id={id} label={label} size={15} />;
 }
 
 export function IspHealthBar({
@@ -198,20 +192,15 @@ export interface OverviewWanSidebarProps {
   pings: PingProbeItem[] | null;
   upPorts: number;
   onlineCount: number;
-  runningDocker: number;
   total24hGb: number;
   proxySharePct: number;
   usLatency: number | undefined;
   liveApps: LiveAppItem[];
-  nvmeDrive: NetworkSnapshot["storage"][number] | undefined;
-  sataDrive: NetworkSnapshot["storage"][number] | undefined;
   onOpenHardware: () => void;
   onOpenRadio: () => void;
   onOpenClients: () => void;
-  onOpenDocker: () => void;
   onOpenProxy: () => void;
   onOpenSpeed: () => void;
-  onOpenDrive: () => void;
   onOpenEvents: () => void;
 }
 
@@ -222,20 +211,15 @@ export function OverviewWanSection({
   pings,
   upPorts,
   onlineCount,
-  runningDocker,
   total24hGb,
   proxySharePct,
   usLatency,
   liveApps,
-  nvmeDrive,
-  sataDrive,
   onOpenHardware,
   onOpenRadio,
   onOpenClients,
-  onOpenDocker,
   onOpenProxy,
   onOpenSpeed,
-  onOpenDrive,
   onOpenEvents,
 }: OverviewWanSidebarProps) {
   const routingItems =
@@ -247,6 +231,7 @@ export function OverviewWanSection({
           color: "var(--u5-blue)",
           conns: a.connections,
         }));
+  const [wanIpHidden, toggleWanIpHidden] = useWanIpHidden();
 
   return (
     <aside className="u5-sticky-rail u5-pane-scroll flex min-h-0 flex-col justify-start gap-4 border-r border-[var(--u5-hairline)] bg-[var(--u5-canvas)] px-5 py-4">
@@ -257,15 +242,15 @@ export function OverviewWanSection({
           className="group flex flex-col items-center gap-1 pt-0.5 text-center"
           title={tr("查看硬件与物理网口")}
         >
-          <div className="flex h-[122px] w-full items-center justify-center">
-            <N150Chassis size={212} leads ports={snap.ports} />
+          <div className="flex h-[132px] w-full items-center justify-center">
+            <MacMiniChassis size={212} leads ports={snap.ports} online={snap.wanOnline} />
           </div>
           <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
             {tr("运行 {0}", fmtUptimeZh(snap.router.uptimeSec))}
           </span>
         </button>
 
-        <div className="u5-mono grid grid-cols-4 gap-1 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-2 py-1.5 text-center text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
+        <div className="u5-mono grid grid-cols-3 gap-1 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-2 py-1.5 text-center text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
           <button type="button" onClick={onOpenHardware} className="hover:text-[var(--u5-blue)]">
             <span className="font-semibold text-[var(--u5-ink)]">{upPorts}/{snap.ports.length}</span>{" "}{tr("口")}
           </button>
@@ -274,9 +259,6 @@ export function OverviewWanSection({
           </button>
           <button type="button" onClick={onOpenClients} className="hover:text-[var(--u5-blue)]">
             <span className="font-semibold text-[var(--u5-ink)]">{onlineCount}</span>{" "}{tr("终端")}
-          </button>
-          <button type="button" onClick={onOpenDocker} className="hover:text-[var(--u5-blue)]">
-            <span className="font-semibold text-[var(--u5-ink)]">{runningDocker}</span>{" "}{tr("容器##个数")}
           </button>
         </div>
 
@@ -294,7 +276,22 @@ export function OverviewWanSection({
           <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
             <div className="flex items-center justify-between gap-3 py-[3px]">
               <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">WAN IPv4</span>
-              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">{snap.router.wanIp || "-"}</span>
+              <span className="flex min-w-0 items-center justify-end gap-1.5">
+                <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+                  {snap.router.wanIp ? (wanIpHidden ? "•••.•••.•••.•••" : snap.router.wanIp) : "-"}
+                </span>
+                {snap.router.wanIp && (
+                  <button
+                    type="button"
+                    onClick={toggleWanIpHidden}
+                    aria-label={wanIpHidden ? tr("显示公网 IP") : tr("隐藏公网 IP")}
+                    title={wanIpHidden ? tr("显示公网 IP") : tr("隐藏公网 IP")}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--u5-r-xs)] text-[var(--u5-ink-3)] transition hover:bg-[var(--u5-hover)] hover:text-[var(--u5-ink)]"
+                  >
+                    {wanIpHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                  </button>
+                )}
+              </span>
             </div>
             <div className="flex items-center justify-between gap-3 py-[3px]">
               <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("IPv6 前缀")}</span>
@@ -436,7 +433,7 @@ export function OverviewWanSection({
 
       <section className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3.5">
         <div className="flex items-center justify-between">
-          <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("服务与存储")}</span>
+          <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("远程与组网")}</span>
           <span className="text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ok)]">
             {snap.tailscale.online ? tr("已接管") : tr("待机")}
           </span>
@@ -447,19 +444,6 @@ export function OverviewWanSection({
             <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
               {snap.tailscale.online ? snap.tailscale.subnet || tr("在线") : tr("未连接")}
             </span>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-[2px]">
-            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("容器服务")}</span>
-            <button type="button" onClick={onOpenDocker} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ok)] hover:underline">
-              {tr("{0} / {1} 运行中", runningDocker, snap.docker.length)}
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-[2px]">
-            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("本地存储")}</span>
-            <button type="button" onClick={onOpenDrive} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)] hover:text-[var(--u5-blue)]">
-              {nvmeDrive ? `NVMe ${typeof nvmeDrive.tempC === "number" && nvmeDrive.tempC > 0 ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}` : "-"}
-              {sataDrive ? `  SATA ${sataDrive.state === "standby" ? tr("休眠") : typeof sataDrive.tempC === "number" && sataDrive.tempC > 0 ? `${Math.round(sataDrive.tempC)}°C` : "—"}` : ""}
-            </button>
           </div>
         </div>
       </section>

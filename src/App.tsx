@@ -7,7 +7,6 @@ import {
   closeLiveMihomoConnection,
   sendLiveClientAlias,
   sendLiveDhcpStatic,
-  sendLiveDockerAction,
   sendLiveMihomoDelay,
   sendLiveMihomoMode,
   sendLiveMihomoSelect,
@@ -25,15 +24,12 @@ import type { TopologySubTab } from "./components/v5/TopologyV5";
 import type { ClientsSubTab } from "./components/v5/ClientsV5";
 import type { HardwareSubTab } from "./components/v5/HardwareRadioV5";
 import type { ProxySubTab } from "./components/v5/ProxyV5";
-import type { PolicySubTab } from "./components/v5/PolicyV5";
 import type { SpeedMode } from "./components/v5/SpeedV5";
-import type { DockerV5Props } from "./components/v5/DockerDriveV5";
 import type { ConsoleDestination } from "./components/v5/MobileConsoleV6";
 import { useCompactLayout } from "./hooks/useCompactLayout";
 import { useAuth } from "./hooks/useAuth";
 import { useTheme } from "./hooks/useTheme";
 import { useRouter, type AppRoute } from "./hooks/useRouter";
-import type { DriveSection } from "./features/drive/DriveView";
 import type { SettingKey } from "./features/settings/SettingsNavConfig";
 import { telemetryStore, useTelemetryControl } from "./store/telemetryStore";
 import type { ThemePreference } from "./utils/theme";
@@ -45,11 +41,8 @@ const loadClients = () => import("./components/v5/ClientsV5");
 const loadHardware = () => import("./components/v5/HardwareRadioV5");
 const loadTimeline = () => import("./features/timeline/TimelineView");
 const loadProxy = () => import("./components/v5/ProxyV5");
-const loadPolicy = () => import("./components/v5/PolicyV5");
 const loadConsole = () => import("./components/v5/MobileConsoleV6");
 const loadSpeed = () => import("./components/v5/SpeedV5");
-const loadDocker = () => import("./features/docker/DockerView");
-const loadDrive = () => import("./features/drive/DriveView");
 const loadSettings = () => import("./components/v5/SettingsV5");
 
 const MODULE_PRELOADERS: Record<V5Module, () => Promise<unknown>> = {
@@ -59,11 +52,8 @@ const MODULE_PRELOADERS: Record<V5Module, () => Promise<unknown>> = {
   hardware: loadHardware,
   timeline: loadTimeline,
   proxy: loadProxy,
-  policy: loadPolicy,
   console: loadConsole,
   speed: loadSpeed,
-  docker: loadDocker,
-  drive: loadDrive,
   settings: loadSettings,
 };
 
@@ -73,23 +63,14 @@ const ClientsV5 = lazy(() => loadClients().then((m) => ({ default: m.ClientsV5 }
 const HardwareRadioV5 = lazy(() => loadHardware().then((m) => ({ default: m.HardwareRadioV5 })));
 const TimelineView = lazy(() => loadTimeline().then((m) => ({ default: m.TimelineView })));
 const ProxyV5 = lazy(() => loadProxy().then((m) => ({ default: m.ProxyV5 })));
-const PolicyV5 = lazy(() => loadPolicy().then((m) => ({ default: m.PolicyV5 })));
 const MobileConsoleV6 = lazy(() => loadConsole().then((m) => ({ default: m.MobileConsoleV6 })));
 const SpeedV5 = lazy(() => loadSpeed().then((m) => ({ default: m.SpeedV5 })));
-const DockerV5 = lazy(() => loadDocker().then((m) => ({ default: m.DockerV5 })));
-const DriveV5 = lazy(() => loadDrive().then((m) => ({ default: m.DriveV5 })));
 const SettingsV5 = lazy(() => loadSettings().then((m) => ({ default: m.SettingsV5 })));
 
 const MODULE_TABS: Record<V5Module, TopTabItem[]> = {
   overview: [{ id: "dashboard", label: tr("网络概览") }],
-  topology: [
-    { id: "flow", label: tr("拓扑图") },
-    { id: "floorplan", label: tr("户型图") },
-  ],
-  clients: [
-    { id: "list", label: tr("网络终端") },
-    { id: "bluetooth", label: tr("蓝牙终端") },
-  ],
+  topology: [{ id: "flow", label: tr("拓扑图") }],
+  clients: [{ id: "list", label: tr("网络终端") }],
   hardware: [
     { id: "ports", label: tr("端口与硬件") },
     { id: "radio", label: tr("射频与信道") },
@@ -100,15 +81,8 @@ const MODULE_TABS: Record<V5Module, TopTabItem[]> = {
     { id: "policy", label: tr("分流策略") },
     { id: "flows", label: tr("实时连接") },
   ],
-  policy: [
-    { id: "zones", label: tr("安全域矩阵") },
-    { id: "unified", label: tr("策略总表") },
-    { id: "device", label: tr("设备限速") },
-  ],
   console: [{ id: "main", label: tr("控制台") }],
   speed: [{ id: "main", label: tr("即时测速") }],
-  docker: [{ id: "main", label: tr("容器服务") }],
-  drive: [{ id: "usage", label: tr("共享存储") }],
   settings: [{ id: "main", label: tr("网关设置") }],
 };
 
@@ -132,12 +106,10 @@ interface ActiveModuleViewProps {
   onOpenClient: (id: string) => void;
   onCloseClient: () => void;
   onCloseSettingsSection: () => void;
-  onOpenDevicePolicy: (mac: string) => void;
   onOpenTimeline: (mac?: string) => void;
   onSetFlowInitialQuery: (q: string) => void;
   onMobileConsoleNav: (dest: ConsoleDestination) => void;
   onSpeedRunningChange: (running: boolean) => void;
-  onDockerAction: DockerV5Props["onDockerAction"];
 }
 
 const ActiveModuleView = memo(function ActiveModuleView({
@@ -154,12 +126,10 @@ const ActiveModuleView = memo(function ActiveModuleView({
   onOpenClient,
   onCloseClient,
   onCloseSettingsSection,
-  onOpenDevicePolicy,
   onOpenTimeline,
   onSetFlowInitialQuery,
   onMobileConsoleNav,
   onSpeedRunningChange,
-  onDockerAction,
 }: ActiveModuleViewProps) {
   const activeModule = route.module;
 
@@ -170,14 +140,11 @@ const ActiveModuleView = memo(function ActiveModuleView({
           onOpenClients={() => onSelectModule("clients")}
           onOpenClientDetail={onOpenClient}
           onOpenTopology={() => onSelectModule("topology", "flow")}
-          onOpenFloorplan={() => onSelectModule("topology", "floorplan")}
+          onOpenFloorplan={() => onSelectModule("hardware", "radio")}
           onOpenHardware={() => onSelectModule("hardware", "ports")}
           onOpenRadio={() => onSelectModule("hardware", "radio")}
           onOpenProxy={() => onSelectModule("proxy")}
-          onOpenPolicy={() => onSelectModule("policy", "zones")}
           onOpenSpeed={() => onSelectModule("speed")}
-          onOpenDocker={() => onSelectModule("docker")}
-          onOpenDrive={() => onSelectModule("drive")}
           onOpenEvents={() => onOpenTimeline()}
         />
       );
@@ -198,7 +165,6 @@ const ActiveModuleView = memo(function ActiveModuleView({
           selectedClientId={route.clientId}
           onSelectClient={onOpenClient}
           onCloseClient={onCloseClient}
-          onOpenPolicy={onOpenDevicePolicy}
           onOpenTimeline={onOpenTimeline}
           onToggleFixedIp={(id) => {
             const target = telemetryStore.getSnapshot().clients.find((c) => c.id === id);
@@ -270,14 +236,6 @@ const ActiveModuleView = memo(function ActiveModuleView({
           }}
         />
       );
-    case "policy":
-      return (
-        <PolicyV5
-          subTab={route.tab as PolicySubTab}
-          initialMac={route.policyMac}
-          onSubTabChange={(t) => onSelectTab(t)}
-        />
-      );
     case "console":
       return <MobileConsoleV6 onNavigate={onMobileConsoleNav} />;
     case "speed":
@@ -288,10 +246,6 @@ const ActiveModuleView = memo(function ActiveModuleView({
           onRunningChange={onSpeedRunningChange}
         />
       );
-    case "docker":
-      return <DockerV5 onDockerAction={onDockerAction} />;
-    case "drive":
-      return <DriveV5 section={route.tab as DriveSection} onSelectSection={onSelectTab} />;
     case "settings":
       return (
         <SettingsV5
@@ -309,7 +263,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
 export function App() {
   const compact = useCompactLayout();
   const { authState, unlock, retry } = useAuth(true);
-  const { route, routeKey, navigate, selectModule, selectTab, openClient, closeClient, closeSettingsSection, openDevicePolicy, openTimeline } = useRouter();
+  const { route, routeKey, navigate, selectModule, selectTab, openClient, closeClient, closeSettingsSection, openTimeline } = useRouter();
   const { liveReady, liveOffline, live, pausedForSpeed, freshness } = useTelemetryControl();
   const [flowInitialQuery, setFlowInitialQuery] = useState("");
 
@@ -353,8 +307,6 @@ export function App() {
       if (dest === "floorplan") selectModule("topology", "floorplan");
       else if (dest === "hardware") selectModule("hardware", "ports");
       else if (dest === "radio") selectModule("hardware", "radio");
-      else if (dest === "policy-zones") selectModule("policy", "zones");
-      else if (dest === "policy-device") selectModule("policy", "device");
       else selectModule(dest);
     },
     [selectModule],
@@ -374,12 +326,6 @@ export function App() {
 
   const handleSpeedRunningChange = useCallback((running: boolean) => {
     telemetryStore.setPausedForSpeed(running);
-  }, []);
-
-  const handleDockerAction: DockerV5Props["onDockerAction"] = useCallback(async (id, action, token) => {
-    const ok = await keepPageFor(sendLiveDockerAction(id, action, token));
-    if (ok) void telemetryStore.refreshNow();
-    return ok;
   }, []);
 
   const speedMode = (route.module === "speed" ? route.tab : "wan") as SpeedMode;
@@ -474,12 +420,10 @@ export function App() {
                     onOpenClient={openClient}
                     onCloseClient={closeClient}
                     onCloseSettingsSection={closeSettingsSection}
-                    onOpenDevicePolicy={openDevicePolicy}
                     onOpenTimeline={openTimeline}
                     onSetFlowInitialQuery={setFlowInitialQuery}
                     onMobileConsoleNav={handleMobileConsoleNav}
                     onSpeedRunningChange={handleSpeedRunningChange}
-                    onDockerAction={handleDockerAction}
                   />
                 </div>
               </Suspense>

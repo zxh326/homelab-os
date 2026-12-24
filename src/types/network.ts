@@ -312,6 +312,8 @@ export interface LiveFlow {
   action: "proxy" | "allow" | "block";
   egress: string;
   rateMbps: number;
+  downRateMbps?: number;
+  upRateMbps?: number;
   totalMb: number;
 }
 

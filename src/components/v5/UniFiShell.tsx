@@ -2,18 +2,15 @@ import { tr } from "../../i18n/index.ts";
 import { DockGlass } from "./DockGlass";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  IconContainer,
   IconCpu,
   IconHome,
   IconSpeed,
   IconGlobe,
   IconGrid,
-  IconHardDrive,
   IconLaptop,
   IconPause,
   IconPlay,
   IconSettings,
-  IconShieldCheck,
   IconTimeMachine,
   IconTopology,
   type UIIconProps,
@@ -31,10 +28,7 @@ export type V5Module =
   | "hardware"
   | "timeline"
   | "proxy"
-  | "policy"
   | "speed"
-  | "docker"
-  | "drive"
   | "settings"
   | "console";
 
@@ -74,10 +68,7 @@ const RAIL_PRIMARY: Array<{ id: V5Module; label: string; icon: React.ComponentTy
 
 const RAIL_SERVICES: Array<{ id: V5Module; label: string; icon: React.ComponentType<UIIconProps> }> = [
   { id: "proxy", label: tr("代理与分流"), icon: IconGlobe },
-  { id: "policy", label: tr("安全与策略"), icon: IconShieldCheck },
   { id: "speed", label: tr("网络测速"), icon: IconSpeed },
-  { id: "docker", label: tr("容器服务"), icon: IconContainer },
-  { id: "drive", label: tr("共享存储"), icon: IconHardDrive },
 ];
 
 // Mobile 5-Icon Floating Bottom Dock: Overview | Hardware | Clients | Proxy | Console/Settings

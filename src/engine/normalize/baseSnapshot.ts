@@ -306,6 +306,9 @@ export interface LiveTelemetryPayload {
       rulePayload: string;
       egress: string;
       isProxy: boolean;
+      rateMbps?: number;
+      downRateMbps?: number;
+      upRateMbps?: number;
       downloadMb: number;
       uploadMb: number;
     }>;
@@ -448,9 +451,9 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
     wanOnline: false,
     scenario: "normal",
     router: {
-      model: "BKHD H31XF-N150",
-      cpuModel: "Intel N150 (4C / 4T)",
-      osVersion: "OpenWrt",
+      model: "Apple Mac mini (M4)",
+      cpuModel: "Apple M4 (10C)",
+      osVersion: "macOS · Surge Gateway",
       kernelVersion: "",
       gatewayIp: inferGatewayIp(),
       uptimeSec: undefined,
@@ -475,7 +478,7 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
       proxyRates: [],
       path: [],
       online: false,
-      version: tr("未启动 (Nikki 已停止)"),
+      version: tr("未启动 (Surge 已停止)"),
       mode: "direct",
       tunStack: "tproxy / fw4",
       memoryMb: undefined,
@@ -496,7 +499,7 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
     dns: {
       mode: "Fake-IP (198.18.0.1/16) + DoH/DoT",
       upstreamCn: "—",
-      upstreamGlobal: tr("随 Nikki 代理分流"),
+      upstreamGlobal: tr("随 Surge 代理分流"),
       cacheHitPct: 0,
       avgResolveMs: 0,
       localRecordCount: 4,

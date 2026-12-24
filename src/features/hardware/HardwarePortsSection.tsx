@@ -2,12 +2,11 @@ import { tr } from "../../i18n/index.ts";
 import { useState } from "react";
 import type { EthernetPort, FanTelemetry, NetworkSnapshot } from "../../types/network";
 import { DeviceIcon } from "../../components/DeviceIcon";
-import { N150Chassis, type Perspective } from "../../components/N150Chassis";
-import { FrontInspector, FrontPorts } from "../../components/N150ChassisTwin";
+import type { Perspective } from "../../components/N150Chassis";
+import { MacMiniChassis } from "../../components/MacMiniChassis";
 import {
   DualAreaChart,
   InsetKeyValueRow,
-  PortSocketSvg,
   fmtCompactRate,
   fmtUptimeZh,
 } from "../../components/v5/UniFiPrimitives";
@@ -45,7 +44,7 @@ export function HardwarePortsSection({
   ports,
   activePort,
   activePortChart,
-  fan,
+  fan: _fan,
   compact,
   onSelectPort,
 }: {
@@ -58,8 +57,6 @@ export function HardwarePortsSection({
   onSelectPort: (id: string) => void;
 }) {
   const [chassisView, setChassisView] = useState<Perspective>("rear");
-  const [chassisManual, setChassisManual] = useState(false);
-  const [selectedFrontPort, setSelectedFrontPort] = useState<string>("HDMI");
 
   const peakUp = activePortChart.up.length > 0 ? Math.max(...activePortChart.up) : 0;
   const peakDown = activePortChart.down.length > 0 ? Math.max(...activePortChart.down) : 0;
@@ -68,12 +65,17 @@ export function HardwarePortsSection({
       ? activePortChart.labels
       : ["-12m", "-6m", tr("现在")];
 
+  const rootDisk = snap.storage[0];
+  const diskAvailGb = rootDisk ? Math.max(0, rootDisk.totalGb - rootDisk.usedGb) : 0;
+  const diskUsedPct = rootDisk && rootDisk.totalGb > 0 ? Math.round((rootDisk.usedGb / rootDisk.totalGb) * 100) : 0;
+  const fanRpm = snap.router.fanRpm ?? snap.router.fan?.rpm;
+
   return (
     <section className="u5-m-card flex flex-col gap-3.5 p-4 lg:!rounded-none lg:!border-0 lg:!bg-transparent lg:p-0 lg:!shadow-none">
       {!compact && (
         <div className="flex flex-col gap-0.5">
           <span className="whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            BKHD H31XF-N150
+            {snap.router.model || "Apple Mac mini (M4)"}
           </span>
           <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
             {snap.router.cpuModel} / {snap.router.osVersion}
@@ -81,139 +83,74 @@ export function HardwarePortsSection({
         </div>
       )}
 
-      <div className="u5-n150-stage relative flex h-[210px] w-full items-center justify-center overflow-hidden sm:h-[250px] lg:h-[260px] [&_.bk-drawing]:!my-0 [&_.bk-drawing]:shrink-0">
-        <N150Chassis
+      <div className="u5-n150-stage relative flex h-[210px] w-full items-center justify-center overflow-hidden sm:h-[250px] lg:h-[260px]">
+        <MacMiniChassis
+          size={compact ? 220 : 280}
           view={chassisView}
-          manual={chassisManual}
-          artPrefix="hw-front"
-          onCamera={(v, m) => {
+          leads
+          onCamera={(v) => {
             setChassisView(v);
-            setChassisManual(m);
           }}
           select={(id) => {
             const hit = ports.find((p) => p.id.toLowerCase() === id.toLowerCase());
             if (hit) onSelectPort(hit.id);
-            else setSelectedFrontPort(id);
           }}
           ports={ports}
-          io={snap.router.hardwareIo}
-          online={true}
-          rpm={fan?.rpm ?? snap.router.fanRpm}
+          online={snap.wanOnline}
         />
       </div>
 
-      <div className="flex flex-col gap-2">
-        {chassisView === "front" ? (
-          <div className="bk-twin !flex min-h-[84px] w-full items-center [container-type:inline-size] [&_.bk-front]:!min-h-[84px] [&_.bk-front]:w-full [&_.bk-front]:!pb-0 [&_.bk-front_button]:rounded-[var(--u5-r-ctrl)] [&_.bk-front_button]:px-1 [&_.bk-front_button]:py-1.5 [&_.bk-front_button]:transition [&_.bk-front_button:hover]:bg-[var(--u5-hover)]">
-            <FrontPorts
-              active={selectedFrontPort}
-              select={setSelectedFrontPort}
-              io={snap.router.hardwareIo}
-              artPrefix="hw-front"
-            />
+      {/* Compact Mac mini M4 live hardware telemetry grid */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-2">
+        <div className="rounded-[var(--u5-r-sm)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3 py-2.5">
+          <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("M4 芯片温度")}</div>
+          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+            {typeof snap.router.tempC === "number" && snap.router.tempC > 0 ? `${snap.router.tempC.toFixed(1)}°C` : "—"}
           </div>
-        ) : (
-          <div className="grid min-h-[84px] w-full grid-cols-6 items-center gap-1.5 lg:hidden" role="group" aria-label={tr("背面 6 口 2.5G 物理网口")}>
-            {ports.map((p) => {
-              const isSelected = activePort?.id === p.id;
-              const up = p.status !== "down";
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectPort(p.id)}
-                  aria-pressed={isSelected}
-                  className={`flex h-[74px] flex-col items-center justify-center gap-1 rounded-[var(--u5-r-ctrl)] px-1 py-1.5 text-center transition ${
-                    isSelected ? "bg-[var(--u5-selected)]" : "bg-transparent hover:bg-[var(--u5-hover)]"
-                  }`}
-                >
-                  <span
-                    className={`u5-mono text-[length:var(--u5-fs-xs)] font-semibold uppercase leading-none ${
-                      isSelected ? "text-[var(--u5-blue)]" : up ? "text-[var(--u5-ink)]" : "text-[var(--u5-ink-3)]"
-                    }`}
-                  >
-                    {p.id}
-                  </span>
-                  <PortSocketSvg up={up} speedMbps={p.speedMbps} selected={isSelected} />
-                  <span
-                    className={`u5-mono text-[length:var(--u5-fs-xs)] font-medium leading-none ${
-                      up ? "text-[var(--u5-ink)]" : "text-[var(--u5-ink-3)]"
-                    }`}
-                  >
-                    {p.status === "up-2.5g" ? "2.5G" : p.status === "up-1g" ? "1G" : tr("未连接##网口")}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        </div>
 
-        <div className="flex min-h-[42px] items-center border-t border-[var(--u5-hairline)] pt-2.5">
-          {chassisView === "front" ? (
-            <div className="bk-twin !block w-full [&_.bk-inspector]:!border-t-0 [&_.bk-inspector]:!pt-0">
-              <FrontInspector id={selectedFrontPort} io={snap.router.hardwareIo} />
+        <div className="rounded-[var(--u5-r-sm)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3 py-2.5">
+          <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("整机功耗")}</div>
+          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+            {typeof snap.router.cpuPowerW === "number" && snap.router.cpuPowerW > 0
+              ? `${snap.router.cpuPowerW.toFixed(1)} W`
+              : "—"}
+          </div>
+        </div>
+
+        <div className="rounded-[var(--u5-r-sm)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3 py-2.5">
+          <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("散热风扇")}</div>
+          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+            {typeof fanRpm === "number" && fanRpm > 0 ? `${Math.round(fanRpm)} RPM` : "—"}
+          </div>
+        </div>
+
+        <div className="rounded-[var(--u5-r-sm)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-1 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+            <span>{tr("系统盘剩余")}</span>
+            {rootDisk && (
+              <span className={`u5-mono ${diskUsedPct >= 85 ? "font-semibold text-[var(--u5-warn)]" : ""}`}>
+                {diskUsedPct}%
+              </span>
+            )}
+          </div>
+          <div className="u5-mono mt-1 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
+            {rootDisk ? `${diskAvailGb.toFixed(1)} GB` : "—"}
+          </div>
+          {rootDisk && (
+            <div className="u5-mono mt-0.5 text-[11px] text-[var(--u5-ink-3)]">
+              {rootDisk.usedGb.toFixed(0)} / {rootDisk.totalGb.toFixed(0)} GB
             </div>
-          ) : activePort ? (
-            compact ? (
-              <div className="flex w-full items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] bg-[var(--u5-subtle)]">
-                    <PortSocketSvg up={activePort.status !== "down"} speedMbps={activePort.speedMbps} selected={true} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                      <PortPeerIcon port={activePort} size={20} />
-                      <span className="truncate">{activePort.id.toUpperCase()} {portPeerName(activePort) || activePort.label}</span>
-                    </div>
-                    <div
-                      className={`u5-mono text-[length:var(--u5-fs-sm)] font-medium ${
-                        activePort.status !== "down" ? "text-[var(--u5-ink-2)]" : "text-[var(--u5-ink-3)]"
-                      }`}
-                    >
-                      {activePort.status === "up-2.5g" ? "2.5 GbE" : activePort.status === "up-1g" ? "GbE" : tr("未连接")}
-                    </div>
-                  </div>
-                </div>
-                <div className="u5-mono flex shrink-0 flex-col items-end text-[length:var(--u5-fs-sm)] leading-snug">
-                  {activePort.ratesValid === false ? (
-                    <span className="text-[var(--u5-ink-3)]">—</span>
-                  ) : (
-                    (() => {
-                      const { up, down } = portDirections(activePort.role, activePort.rxMbps, activePort.txMbps);
-                      return (
-                        <>
-                          <span className="text-[var(--rate-up)]">{fmtCompactRate(up)} ↑</span>
-                          <span className="text-[var(--rate-down)]">{fmtCompactRate(down)} ↓</span>
-                        </>
-                      );
-                    })()
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="flex w-full flex-wrap items-center justify-between gap-2 text-[length:var(--u5-fs-sm)]">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--u5-ink)]">
-                  <PortPeerIcon port={activePort} size={20} />
-                  {activePort.id.toUpperCase()} {portPeerName(activePort) || activePort.label}
-                </span>
-                <span className="u5-mono flex items-center gap-3 text-[length:var(--u5-fs-sm)]">
-                  <PortRates port={activePort} />
-                  <span className={activePort.crcErrors > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink-3)]"}>
-                    CRC {activePort.crcErrors}
-                  </span>
-                </span>
-              </div>
-            )
-          ) : null}
+          )}
         </div>
       </div>
 
       {activePort && (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3">
           {activePortChart.hasHistory ? (
             <>
               <div className="flex items-center justify-between gap-2 text-[length:var(--u5-fs-xs)]">
-                <span className="font-medium text-[var(--u5-ink-2)]">{tr("端口流量趋势")}</span>
+                <span className="font-medium text-[var(--u5-ink-2)]">{tr("en0 端口流量趋势")}</span>
                 <span className="u5-mono flex items-center gap-2 text-[var(--u5-ink-3)]">
                   <span>{tr("峰值")}</span>
                   <span className="text-[var(--rate-up)]">↑ {fmtCompactRate(peakUp)}</span>
@@ -231,7 +168,7 @@ export function HardwarePortsSection({
             </>
           ) : (
             <div className="flex h-[128px] items-center justify-center rounded-[var(--u5-r-panel)] bg-[var(--u5-subtle)] text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-              {tr("该端口暂无历史流量采样")}
+              {tr("正在采集 en0 端口流量样本...")}
             </div>
           )}
         </div>
