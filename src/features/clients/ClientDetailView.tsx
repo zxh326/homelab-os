@@ -77,7 +77,9 @@ function ClientAppsAndLogsSection({
   const topApps = Array.from(appMap.values())
     .sort((a, b) => b.bytes - a.bytes)
     .slice(0, 5);
-  const visibleLogs = recentLogs.slice(0, 6);
+  const visibleLogs = [...recentLogs]
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+    .slice(0, 6);
   if (topApps.length === 0 && visibleLogs.length === 0) return null;
 
   const appsFullWidth = visibleLogs.length === 0;

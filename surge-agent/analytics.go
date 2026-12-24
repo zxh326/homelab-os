@@ -847,7 +847,8 @@ func (s *AgentState) BuildClientAudit(q url.Values) map[string]any {
 	}
 
 	evts := make([]ClientEventRecord, 0)
-	for _, e := range s.clientEvents {
+	for i := len(s.clientEvents) - 1; i >= 0; i-- {
+		e := s.clientEvents[i]
 		if mac == "" || e.MAC == mac {
 			evts = append(evts, e)
 		}

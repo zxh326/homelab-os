@@ -158,7 +158,10 @@ func handleAPI(s *AgentState, authMgr *PublicAuthManager, path string, w http.Re
 		writeJSON(w, http.StatusOK, s.BuildObserveHealth(q.Get("window")))
 	case path == "observe/topology/events":
 		s.mu.RLock()
-		evts := append([]ClientEventRecord(nil), s.clientEvents...)
+		evts := make([]ClientEventRecord, 0, len(s.clientEvents))
+		for i := len(s.clientEvents) - 1; i >= 0; i-- {
+			evts = append(evts, s.clientEvents[i])
+		}
 		s.mu.RUnlock()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hours": 24, "truncated": false, "events": evts})
 	case path == "observe/dns/queries":
