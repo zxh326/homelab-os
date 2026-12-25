@@ -561,25 +561,20 @@ func handleAPI(s *AgentState, authMgr *PublicAuthManager, path string, w http.Re
 		s.mu.RUnlock()
 		writeJSON(w, http.StatusOK, last)
 	case path == "speed-history" && r.Method == http.MethodGet:
-		s.mu.RLock()
-		list := append([]SpeedRunRecord(nil), s.speedHistory...)
-		s.mu.RUnlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "runs": list, "history": list})
+		list := s.ListSpeedHistory()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": list, "runs": list, "history": list})
 	case path == "speed-history" && r.Method == http.MethodPost:
 		var run SpeedRunRecord
 		if err := json.NewDecoder(r.Body).Decode(&run); err == nil {
 			s.AddSpeedRun(run)
 		}
-		s.mu.RLock()
-		list := append([]SpeedRunRecord(nil), s.speedHistory...)
-		s.mu.RUnlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "runs": list, "history": list})
+		list := s.ListSpeedHistory()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": list, "runs": list, "history": list})
 	case path == "speed-history" && r.Method == http.MethodDelete:
-		s.mu.Lock()
-		s.speedHistory = nil
-		s.saveSpeedHistoryLocked()
-		s.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "runs": []any{}, "history": []any{}})
+		id := strings.TrimSpace(q.Get("id"))
+		clearAll := q.Get("all") == "1" || id == ""
+		list := s.DeleteSpeedHistory(id, clearAll)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": list, "runs": list, "history": list})
 
 	// --- Honest empty/stub responses for unsupported OpenWrt-specific modules ---
 	case path == "control/status":

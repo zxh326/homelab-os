@@ -71,14 +71,21 @@ type ClientEventRecord struct {
 type SpeedRunRecord struct {
 	ID        string  `json:"id"`
 	Ts        int64   `json:"ts"`
+	TsMs      int64   `json:"tsMs,omitempty"`
 	Time      string  `json:"time"`
+	Timestamp string  `json:"timestamp,omitempty"`
 	Mode      string  `json:"mode"`
+	Type      string  `json:"type,omitempty"`
 	DownMbps  float64 `json:"downMbps"`
 	UpMbps    float64 `json:"upMbps"`
 	LatencyMs float64 `json:"latencyMs"`
 	JitterMs  float64 `json:"jitterMs"`
 	Server    string  `json:"server,omitempty"`
 	Node      string  `json:"node,omitempty"`
+	Target    string  `json:"target,omitempty"`
+	Device    string  `json:"device,omitempty"`
+	Note      string  `json:"note,omitempty"`
+	Source    string  `json:"source,omitempty"`
 }
 
 type PingProbeItem struct {
@@ -950,12 +957,61 @@ func (s *AgentState) pollPublicIP(ctx context.Context) {
 	}
 }
 
+func normalizeSpeedRun(r SpeedRunRecord) SpeedRunRecord {
+	kind := strings.ToLower(strings.TrimSpace(r.Type))
+	if kind == "" {
+		kind = strings.ToLower(strings.TrimSpace(r.Mode))
+	}
+	if kind != "wan" && kind != "proxy" && kind != "lan" {
+		kind = "lan"
+	}
+	r.Type = kind
+	r.Mode = kind
+	if r.Ts == 0 && r.TsMs > 0 {
+		r.Ts = r.TsMs / 1000
+	}
+	if r.Ts == 0 {
+		r.Ts = time.Now().Unix()
+	}
+	if r.TsMs == 0 {
+		r.TsMs = r.Ts * 1000
+	}
+	if r.Time == "" {
+		r.Time = time.Unix(r.Ts, 0).Format("01-02 15:04")
+	}
+	if r.Timestamp == "" {
+		r.Timestamp = r.Time
+	}
+	if r.Target == "" {
+		switch {
+		case r.Server != "":
+			r.Target = r.Server
+		case r.Node != "":
+			r.Target = r.Node
+		case kind == "lan":
+			r.Target = "Mac mini 局域网"
+		case kind == "proxy":
+			r.Target = "Surge 代理"
+		default:
+			r.Target = "外网测速"
+		}
+	}
+	return r
+}
+
 func (s *AgentState) loadSpeedHistory() {
 	b, err := os.ReadFile(filepath.Join(s.dataDir, "speed-history.json"))
 	if err != nil {
 		return
 	}
-	_ = json.Unmarshal(b, &s.speedHistory)
+	var list []SpeedRunRecord
+	if err := json.Unmarshal(b, &list); err != nil {
+		return
+	}
+	for i := range list {
+		list[i] = normalizeSpeedRun(list[i])
+	}
+	s.speedHistory = list
 }
 
 func (s *AgentState) saveSpeedHistoryLocked() {
@@ -966,26 +1022,53 @@ func (s *AgentState) saveSpeedHistoryLocked() {
 	_ = writeFileAtomic(filepath.Join(s.dataDir, "speed-history.json"), b)
 }
 
+func (s *AgentState) ListSpeedHistory() []SpeedRunRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]SpeedRunRecord, len(s.speedHistory))
+	for i, r := range s.speedHistory {
+		out[i] = normalizeSpeedRun(r)
+	}
+	return out
+}
+
+func (s *AgentState) DeleteSpeedHistory(id string, clearAll bool) []SpeedRunRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if clearAll {
+		s.speedHistory = nil
+	} else if id != "" {
+		kept := s.speedHistory[:0]
+		for _, r := range s.speedHistory {
+			if r.ID != id {
+				kept = append(kept, r)
+			}
+		}
+		s.speedHistory = kept
+	}
+	s.saveSpeedHistoryLocked()
+	out := make([]SpeedRunRecord, len(s.speedHistory))
+	for i, r := range s.speedHistory {
+		out[i] = normalizeSpeedRun(r)
+	}
+	return out
+}
+
 func (s *AgentState) AddSpeedRun(run SpeedRunRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run.ID == "" {
 		run.ID = fmt.Sprintf("sp-%d", time.Now().UnixMilli())
 	}
-	if run.Ts == 0 {
-		run.Ts = time.Now().Unix()
-	}
-	if run.Time == "" {
-		run.Time = time.Now().Format("01-02 15:04")
-	}
+	run = normalizeSpeedRun(run)
 	s.speedHistory = append([]SpeedRunRecord{run}, s.speedHistory...)
 	if len(s.speedHistory) > 100 {
 		s.speedHistory = s.speedHistory[:100]
 	}
 	s.saveSpeedHistoryLocked()
 	s.addAuditLocked("operation", "notice",
-		fmt.Sprintf("完成 %s 测速：↓%.1f / ↑%.1f Mbps", strings.ToUpper(run.Mode), run.DownMbps, run.UpMbps),
-		map[string]string{"mode": run.Mode})
+		fmt.Sprintf("完成 %s 测速：↓%.1f / ↑%.1f Mbps", strings.ToUpper(run.Type), run.DownMbps, run.UpMbps),
+		map[string]string{"mode": run.Type})
 	s.savePresenceStateLocked()
 }
 
