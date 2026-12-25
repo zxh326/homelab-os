@@ -136,7 +136,7 @@ export function SpeedV5({ snap, mode, modePicker, onRunningChange }: SpeedV5Prop
         : {
             icon: <Globe size={17} variant="outline" />,
             label: tr("代理链路"),
-            title: tr("Mihomo 代理"),
+            title: tr("Surge 代理"),
             subtitle: runner.proxyNodes.length > 0 ? tr("{0} 个可用节点", runner.proxyNodes.length) : tr("代理分流"),
           };
 
@@ -148,7 +148,7 @@ export function SpeedV5({ snap, mode, modePicker, onRunningChange }: SpeedV5Prop
         }
       : mode === "lan"
         ? {
-            title: "HomeLab",
+            title: "Mac mini (Surge)",
             subtitle: has25g ? "2.5 GbE" : "GbE",
           }
         : {

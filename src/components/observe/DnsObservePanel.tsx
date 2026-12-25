@@ -171,7 +171,7 @@ function Rewrites({ live }: { live: boolean }) {
         <>
           <div role="status" className="flex flex-wrap items-center gap-x-3 px-4 pt-3 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
             {view.pending ? <span className="text-[var(--u5-warn)]">{tr("本地解析待恢复，当前显示上次确认的记录")}</span> : !view.writable && <span>{tr("只读")}</span>}
-            <span className={sync.label === tr("未同步") ? "text-[var(--u5-warn)]" : undefined}>{tr("Mihomo 配置{0}", sync.label)}</span>
+            <span className={sync.label === tr("未同步") ? "text-[var(--u5-warn)]" : undefined}>{tr("Surge 配置{0}", sync.label)}</span>
             {sync.canSync && <button type="button" disabled={busy} className="h-11 text-[var(--u5-blue)]"
               onClick={() => arming === "sync" ? void submit("sync") : setArming("sync")}>
               {arming === "sync" ? tr("确认同步并重载代理") : tr("同步到代理")}
