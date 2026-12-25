@@ -671,6 +671,7 @@ func (s *AgentState) BuildClientAudit(q url.Values) map[string]any {
 
 	mac := strings.ToUpper(strings.TrimSpace(q.Get("mac")))
 	ip := strings.TrimSpace(q.Get("ip"))
+	domainQuery := strings.TrimSpace(q.Get("q"))
 	win := q.Get("window")
 	if win == "" {
 		win = "24h"
@@ -741,109 +742,183 @@ func (s *AgentState) BuildClientAudit(q url.Values) map[string]any {
 	seenReq := map[int64]bool{}
 	slots := map[int64]*slotAgg{}
 
-	for _, list := range [][]SurgeRequest{s.activeReqs, s.recentReqs} {
-		for _, r := range list {
-			if seenReq[r.ID] {
-				continue
-			}
-			seenReq[r.ID] = true
-			if ip == "" || s.normalizeRequestSrcIPLocked(r) != ip {
-				continue
-			}
-			reqSec := int64(r.StartDate)
-			if reqSec <= 0 {
-				reqSec = nowSec
-			}
-			// Keep active connections even if long-lived; filter completed requests by window.
-			if r.Completed && reqSec < cutoffSec {
-				continue
-			}
-			if !r.Completed && reqSec < cutoffSec {
-				reqSec = nowSec
-			}
-			host, _ := parseReqHostPort(r)
-			if host == "" {
-				continue
-			}
-			bucketTs := (reqSec / stepSec) * stepSec
-			sl, ok := slots[bucketTs]
-			if !ok {
-				sl = &slotAgg{ts: bucketTs, doms: map[string]*dAgg{}}
-				slots[bucketTs] = sl
-			}
-			eg := r.PolicyName
-			if eg == "" {
-				eg = r.OriginalPolicyName
-			}
-			isProxy := !isDirectOrReject(eg)
-			sl.downBytes += r.InBytes
-			sl.upBytes += r.OutBytes
-			if isProxy {
-				sl.proxyBytes += r.InBytes + r.OutBytes
-			} else {
-				sl.directBytes += r.InBytes + r.OutBytes
-			}
-			sl.conns++
-
-			a, ok := sl.doms[host]
-			if !ok {
-				a = &dAgg{h: host, e: eg, proxy: isProxy}
-				sl.doms[host] = a
-			}
-			a.d += r.InBytes
-			a.u += r.OutBytes
-			a.c++
-		}
-	}
-
-	slotKeys := make([]int64, 0, len(slots))
-	for k := range slots {
-		slotKeys = append(slotKeys, k)
-	}
-	sort.Slice(slotKeys, func(i, j int) bool { return slotKeys[i] > slotKeys[j] })
-
 	todayStr := now.Format("2006-01-02")
-	timeline := make([]map[string]any, 0, len(slotKeys))
-	for _, k := range slotKeys {
-		sl := slots[k]
-		doms := make([]map[string]any, 0, len(sl.doms))
-		for _, a := range sl.doms {
-			doms = append(doms, map[string]any{
-				"h": a.h,
-				"d": int64(a.d),
-				"u": int64(a.u),
-				"c": a.c,
-				"e": a.e,
-				"p": a.proxy,
+	timeline := make([]map[string]any, 0)
+
+	// Prefer persistent daily-sharded archive for >=6h (and as fallback for 1h when live Surge buffer rolled over).
+	useArchive := win != "1h" && s.clientDomains != nil
+	if useArchive {
+		archived := s.clientDomains.Query([]string{mac, ip}, cutoffSec, domainQuery)
+		for _, sl := range archived {
+			doms := make([]map[string]any, 0, len(sl.Domains))
+			for _, a := range sl.Domains {
+				doms = append(doms, map[string]any{
+					"h": a.H,
+					"d": a.D,
+					"u": a.U,
+					"c": a.C,
+					"e": a.E,
+					"p": a.P,
+				})
+			}
+			tm := time.Unix(sl.Ts, 0)
+			label := tm.Format("15:04")
+			if tm.Format("2006-01-02") != todayStr {
+				label = tm.Format("01-02 15:04")
+			}
+			timeline = append(timeline, map[string]any{
+				"ts":          sl.Ts,
+				"label":       label,
+				"granularity": "hour",
+				"downBytes":   sl.DownBytes,
+				"upBytes":     sl.UpBytes,
+				"proxyBytes":  sl.ProxyBytes,
+				"directBytes": sl.DirectBytes,
+				"conns":       sl.Conns,
+				"domains":     doms,
 			})
 		}
-		sort.Slice(doms, func(i, j int) bool {
-			ti := doms[i]["d"].(int64) + doms[i]["u"].(int64)
-			tj := doms[j]["d"].(int64) + doms[j]["u"].(int64)
-			if ti != tj {
-				return ti > tj
+	}
+
+	if len(timeline) == 0 {
+		qLower := strings.ToLower(domainQuery)
+		for _, list := range [][]SurgeRequest{s.activeReqs, s.recentReqs} {
+			for _, r := range list {
+				if seenReq[r.ID] {
+					continue
+				}
+				seenReq[r.ID] = true
+				if ip == "" || s.normalizeRequestSrcIPLocked(r) != ip {
+					continue
+				}
+				reqSec := int64(r.StartDate)
+				if reqSec <= 0 {
+					reqSec = nowSec
+				}
+				if r.Completed && reqSec < cutoffSec {
+					continue
+				}
+				if !r.Completed && reqSec < cutoffSec {
+					reqSec = nowSec
+				}
+				host, _ := parseReqHostPort(r)
+				if host == "" {
+					continue
+				}
+				if qLower != "" && !strings.Contains(strings.ToLower(host), qLower) {
+					continue
+				}
+				bucketTs := (reqSec / stepSec) * stepSec
+				sl, ok := slots[bucketTs]
+				if !ok {
+					sl = &slotAgg{ts: bucketTs, doms: map[string]*dAgg{}}
+					slots[bucketTs] = sl
+				}
+				eg := r.PolicyName
+				if eg == "" {
+					eg = r.OriginalPolicyName
+				}
+				isProxy := !isDirectOrReject(eg)
+				sl.downBytes += r.InBytes
+				sl.upBytes += r.OutBytes
+				if isProxy {
+					sl.proxyBytes += r.InBytes + r.OutBytes
+				} else {
+					sl.directBytes += r.InBytes + r.OutBytes
+				}
+				sl.conns++
+
+				a, ok := sl.doms[host]
+				if !ok {
+					a = &dAgg{h: host, e: eg, proxy: isProxy}
+					sl.doms[host] = a
+				}
+				a.d += r.InBytes
+				a.u += r.OutBytes
+				a.c++
 			}
-			return doms[i]["c"].(int) > doms[j]["c"].(int)
-		})
-		if len(doms) > 30 {
-			doms = doms[:30]
 		}
-		tm := time.Unix(sl.ts, 0)
-		label := tm.Format("15:04")
-		if tm.Format("2006-01-02") != todayStr {
-			label = tm.Format("01-02 15:04")
+
+		slotKeys := make([]int64, 0, len(slots))
+		for k := range slots {
+			slotKeys = append(slotKeys, k)
 		}
-		timeline = append(timeline, map[string]any{
-			"ts":          sl.ts,
-			"label":       label,
-			"granularity": granularity,
-			"downBytes":   int64(sl.downBytes),
-			"upBytes":     int64(sl.upBytes),
-			"proxyBytes":  int64(sl.proxyBytes),
-			"directBytes": int64(sl.directBytes),
-			"conns":       sl.conns,
-			"domains":     doms,
-		})
+		sort.Slice(slotKeys, func(i, j int) bool { return slotKeys[i] > slotKeys[j] })
+
+		for _, k := range slotKeys {
+			sl := slots[k]
+			doms := make([]map[string]any, 0, len(sl.doms))
+			for _, a := range sl.doms {
+				doms = append(doms, map[string]any{
+					"h": a.h,
+					"d": int64(a.d),
+					"u": int64(a.u),
+					"c": a.c,
+					"e": a.e,
+					"p": a.proxy,
+				})
+			}
+			sort.Slice(doms, func(i, j int) bool {
+				ti := doms[i]["d"].(int64) + doms[i]["u"].(int64)
+				tj := doms[j]["d"].(int64) + doms[j]["u"].(int64)
+				if ti != tj {
+					return ti > tj
+				}
+				return doms[i]["c"].(int) > doms[j]["c"].(int)
+			})
+			if len(doms) > 30 {
+				doms = doms[:30]
+			}
+			tm := time.Unix(sl.ts, 0)
+			label := tm.Format("15:04")
+			if tm.Format("2006-01-02") != todayStr {
+				label = tm.Format("01-02 15:04")
+			}
+			timeline = append(timeline, map[string]any{
+				"ts":          sl.ts,
+				"label":       label,
+				"granularity": granularity,
+				"downBytes":   int64(sl.downBytes),
+				"upBytes":     int64(sl.upBytes),
+				"proxyBytes":  int64(sl.proxyBytes),
+				"directBytes": int64(sl.directBytes),
+				"conns":       sl.conns,
+				"domains":     doms,
+			})
+		}
+	}
+
+	// If 1h live buffer had nothing (device offline/idle), also fall back to archive for 1h.
+	if len(timeline) == 0 && win == "1h" && s.clientDomains != nil {
+		for _, sl := range s.clientDomains.Query([]string{mac, ip}, cutoffSec, domainQuery) {
+			doms := make([]map[string]any, 0, len(sl.Domains))
+			for _, a := range sl.Domains {
+				doms = append(doms, map[string]any{
+					"h": a.H,
+					"d": a.D,
+					"u": a.U,
+					"c": a.C,
+					"e": a.E,
+					"p": a.P,
+				})
+			}
+			tm := time.Unix(sl.Ts, 0)
+			label := tm.Format("15:04")
+			if tm.Format("2006-01-02") != todayStr {
+				label = tm.Format("01-02 15:04")
+			}
+			timeline = append(timeline, map[string]any{
+				"ts":          sl.Ts,
+				"label":       label,
+				"granularity": "hour",
+				"downBytes":   sl.DownBytes,
+				"upBytes":     sl.UpBytes,
+				"proxyBytes":  sl.ProxyBytes,
+				"directBytes": sl.DirectBytes,
+				"conns":       sl.Conns,
+				"domains":     doms,
+			})
+		}
 	}
 
 	evts := make([]ClientEventRecord, 0)
@@ -877,7 +952,7 @@ func (s *AgentState) BuildClientAudit(q url.Values) map[string]any {
 		"window":        win,
 		"mac":           mac,
 		"ip":            ip,
-		"retentionDays": presenceRetentionDays,
+		"retentionDays": clientDomainRetentionDays,
 		"meta": map[string]any{
 			"firstSeen":   firstSeen,
 			"lastSeen":    lastSeen,

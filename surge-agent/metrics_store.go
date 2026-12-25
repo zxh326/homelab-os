@@ -189,4 +189,7 @@ func (s *AgentState) FlushAllPersisted() {
 	if s.appTracker != nil {
 		s.appTracker.Save()
 	}
+	if s.clientDomains != nil {
+		s.clientDomains.SaveDirty()
+	}
 }

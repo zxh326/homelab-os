@@ -166,10 +166,12 @@ type AgentState struct {
 	nextAuditSeq     int
 	lastPresenceSave time.Time
 	appTracker       *AppTrafficTracker
+	clientDomains    *ClientDomainArchive
 	infra            *InfraManager
 
 	lastViewerUnix  atomic.Int64
 	lastIdlePoll    time.Time
+	lastIdleReqPoll time.Time
 	lastSlowPoll    time.Time
 	lastTSPoll      time.Time
 	lastAPPoll      time.Time
@@ -198,9 +200,10 @@ func NewAgentState(surge *SurgeClient, dataDir string) *AgentState {
 		wanHours:     map[int64]*HourSlot{},
 		clientHistRx: map[string][]float64{},
 		clientHistTx: map[string][]float64{},
-		tracks:       map[string]*DeviceTrack{},
-		appTracker:   NewAppTrafficTracker(dataDir),
-		infra:        NewInfraManager(),
+		tracks:        map[string]*DeviceTrack{},
+		appTracker:    NewAppTrafficTracker(dataDir),
+		clientDomains: NewClientDomainArchive(dataDir),
+		infra:         NewInfraManager(),
 	}
 	st.lastViewerUnix.Store(time.Now().Unix())
 	st.loadSpeedHistory()
@@ -277,6 +280,10 @@ func (s *AgentState) Start(ctx context.Context) {
 					if now.Sub(s.lastSlowPoll) >= 60*time.Second {
 						s.lastSlowPoll = now
 						go s.pollLightLatency(ctx)
+					}
+					if now.Sub(s.lastIdleReqPoll) >= 30*time.Second {
+						s.lastIdleReqPoll = now
+						go s.pollIdleRequests(ctx)
 					}
 					// Intentionally pause NAS & PVE polling while idle so sleeping HDDs & PVE stay completely untouched.
 				}
@@ -382,6 +389,9 @@ func (s *AgentState) pollFast(ctx context.Context, full bool) {
 	}
 	if full && s.appTracker != nil && (errAct == nil || errRec == nil) {
 		s.appTracker.Observe(s.activeReqs, s.recentReqs, now)
+	}
+	if full && s.clientDomains != nil && (errAct == nil || errRec == nil) {
+		s.clientDomains.Observe(s.activeReqs, s.recentReqs, now, s.resolveReqClientKeyLocked)
 	}
 
 	var totalDownBps, totalUpBps float64
