@@ -110,7 +110,6 @@ interface ActiveModuleViewProps {
   onOpenTimeline: (mac?: string) => void;
   onSetFlowInitialQuery: (q: string) => void;
   onMobileConsoleNav: (dest: ConsoleDestination) => void;
-  onSpeedRunningChange: (running: boolean) => void;
 }
 
 const ActiveModuleView = memo(function ActiveModuleView({
@@ -130,7 +129,6 @@ const ActiveModuleView = memo(function ActiveModuleView({
   onOpenTimeline,
   onSetFlowInitialQuery,
   onMobileConsoleNav,
-  onSpeedRunningChange,
 }: ActiveModuleViewProps) {
   const activeModule = route.module;
 
@@ -245,7 +243,6 @@ const ActiveModuleView = memo(function ActiveModuleView({
         <SpeedV5
           mode={speedMode}
           modePicker={speedModes}
-          onRunningChange={onSpeedRunningChange}
         />
       );
     case "settings":
@@ -325,10 +322,6 @@ export function App() {
     },
     [openClient],
   );
-
-  const handleSpeedRunningChange = useCallback((running: boolean) => {
-    telemetryStore.setPausedForSpeed(running);
-  }, []);
 
   const speedMode = (route.module === "speed" ? route.tab : "wan") as SpeedMode;
   const speedModes =
@@ -425,7 +418,6 @@ export function App() {
                     onOpenTimeline={openTimeline}
                     onSetFlowInitialQuery={setFlowInitialQuery}
                     onMobileConsoleNav={handleMobileConsoleNav}
-                    onSpeedRunningChange={handleSpeedRunningChange}
                   />
                 </div>
               </Suspense>
