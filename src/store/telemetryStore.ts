@@ -105,11 +105,17 @@ class TelemetryStore {
 
   setLive(next: boolean): void {
     if (this.state.live === next) return;
-    this.emit({ live: next });
     if (!next) {
+      this.emit({ live: false });
       this.activeAbort?.abort();
       this.clearActive();
       this.setFreshness("paused");
+    } else {
+      const nextSnap =
+        !this.state.pausedForSpeed && this.state.snap.freshness === "paused"
+          ? { ...this.state.snap, freshness: "live" as const }
+          : this.state.snap;
+      this.emit({ live: true, snap: nextSnap });
     }
   }
 
@@ -119,11 +125,17 @@ class TelemetryStore {
 
   setPausedForSpeed(paused: boolean): void {
     if (this.state.pausedForSpeed === paused) return;
-    this.emit({ pausedForSpeed: paused });
     if (paused) {
+      this.emit({ pausedForSpeed: true });
       this.activeAbort?.abort();
       this.clearActive();
       this.setFreshness("paused");
+    } else {
+      const nextSnap =
+        this.state.live && this.state.snap.freshness === "paused"
+          ? { ...this.state.snap, freshness: "live" as const }
+          : this.state.snap;
+      this.emit({ pausedForSpeed: false, snap: nextSnap });
     }
   }
 
